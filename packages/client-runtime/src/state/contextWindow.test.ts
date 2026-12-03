@@ -14,7 +14,11 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { compactBeforeSendTokens } from "./contextWindow.ts";
+import {
+  compactBeforeSendTokens,
+  deriveActiveProviderThreadCacheStats,
+  type ProviderTurnCacheUsageInput,
+} from "./contextWindow.ts";
 import type { ThreadStructure } from "./models.ts";
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 
@@ -260,5 +264,257 @@ describe("compactBeforeSendTokens", () => {
     expect(compactBeforeSendTokens(sendInput(overrides as Parameters<typeof sendInput>[0]))).toBe(
       expected ? 293_611 : null,
     );
+  });
+});
+
+describe("deriveActiveProviderThreadCacheStats", () => {
+  const activeThreadId = ProviderThreadId.make("provider-thread-active");
+  const retiredThreadId = ProviderThreadId.make("provider-thread-retired");
+  const activeThread = { id: activeThreadId };
+
+  it("computes input-weighted average cache hit rate across completed turns", () => {
+    // Simple average of (0.2, 0.9) would be 0.55; weighted average is (200 + 9000) / (1000 + 10000) = 9200 / 11000.
+    const turns: ReadonlyArray<ProviderTurnCacheUsageInput> = [
+      {
+        providerThreadId: activeThreadId,
+        turnTokenUsage: {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          inputTokens: 1_000,
+          outputTokens: 100,
+          cachedInputTokens: 200,
+          hasSubagents: false,
+        },
+      },
+      {
+        providerThreadId: activeThreadId,
+        turnTokenUsage: {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          inputTokens: 10_000,
+          outputTokens: 300,
+          cachedInputTokens: 9_000,
+          hasSubagents: false,
+        },
+      },
+    ];
+
+    const stats = deriveActiveProviderThreadCacheStats(turns, activeThread);
+    expect(stats.totalInputTokens).toBe(11_000);
+    expect(stats.totalCachedInputTokens).toBe(9_200);
+    expect(stats.averageCacheHitRate).toBeCloseTo(9_200 / 11_000, 6);
+  });
+
+  it("returns null when no turn reports cachedInputTokens or input tokens are zero", () => {
+    const unreportedTurns: ReadonlyArray<ProviderTurnCacheUsageInput> = [
+      {
+        providerThreadId: activeThreadId,
+        turnTokenUsage: {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          inputTokens: 4_000,
+          outputTokens: 250,
+          hasSubagents: false,
+        },
+      },
+      {
+        providerThreadId: activeThreadId,
+        tokenUsage: {
+          usedTokens: 6_000,
+          inputTokens: 5_500,
+          updatedAt: lastTurnAt,
+        },
+      },
+    ];
+
+    expect(deriveActiveProviderThreadCacheStats(unreportedTurns, activeThread)).toEqual({
+      totalInputTokens: 9_500,
+      totalCachedInputTokens: 0,
+      averageCacheHitRate: null,
+    });
+    expect(deriveActiveProviderThreadCacheStats([], activeThread)).toEqual({
+      totalInputTokens: 0,
+      totalCachedInputTokens: 0,
+      averageCacheHitRate: null,
+    });
+  });
+
+  it("distinguishes explicit zero cachedInputTokens from unreported cache metrics", () => {
+    const coldCacheTurns: ReadonlyArray<ProviderTurnCacheUsageInput> = [
+      {
+        providerThreadId: activeThreadId,
+        turnTokenUsage: {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          inputTokens: 8_000,
+          outputTokens: 120,
+          cachedInputTokens: 0,
+          hasSubagents: false,
+        },
+      },
+    ];
+
+    expect(deriveActiveProviderThreadCacheStats(coldCacheTurns, activeThread)).toEqual({
+      totalInputTokens: 8_000,
+      totalCachedInputTokens: 0,
+      averageCacheHitRate: 0,
+    });
+  });
+
+  it("combines completed turnTokenUsage with in-flight streaming tokenUsage and prefers finalized turnTokenUsage", () => {
+    const turns: ReadonlyArray<ProviderTurnCacheUsageInput> = [
+      {
+        providerThreadId: activeThreadId,
+        // Both present: finalized turnTokenUsage (Codex/Claude turn total) wins over live snapshot.
+        tokenUsage: {
+          usedTokens: 5_000,
+          inputTokens: 4_800,
+          cachedInputTokens: 1_000,
+          updatedAt: lastTurnAt,
+        },
+        turnTokenUsage: {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          inputTokens: 10_000,
+          outputTokens: 400,
+          cachedInputTokens: 8_000,
+          hasSubagents: false,
+        },
+      },
+      {
+        providerThreadId: activeThreadId,
+        // Still streaming: no turnTokenUsage yet, so live tokenUsage is included.
+        tokenUsage: {
+          usedTokens: 20_500,
+          inputTokens: 20_000,
+          cachedInputTokens: 16_000,
+          updatedAt: returnedAt,
+        },
+      },
+    ];
+
+    const stats = deriveActiveProviderThreadCacheStats(turns, activeThread);
+    expect(stats).toEqual({
+      totalInputTokens: 30_000,
+      totalCachedInputTokens: 24_000,
+      averageCacheHitRate: 0.8,
+    });
+  });
+
+  it("supports Antigravity turns where streaming tokenUsage omits cache fields until turnTokenUsage arrives", () => {
+    const streamingTurn: ProviderTurnCacheUsageInput = {
+      providerThreadId: activeThreadId,
+      tokenUsage: {
+        usedTokens: 14_323,
+        maxTokens: 1_000_000,
+        updatedAt: lastTurnAt,
+      },
+    };
+    expect(deriveActiveProviderThreadCacheStats([streamingTurn], activeThread)).toEqual({
+      totalInputTokens: 0,
+      totalCachedInputTokens: 0,
+      averageCacheHitRate: null,
+    });
+
+    const completedTurn: ProviderTurnCacheUsageInput = {
+      ...streamingTurn,
+      turnTokenUsage: {
+        usageScope: "main_agent",
+        usageStatus: "complete",
+        inputTokens: 14_300,
+        outputTokens: 23,
+        cachedInputTokens: 12_119,
+        hasSubagents: false,
+      },
+    };
+    const stats = deriveActiveProviderThreadCacheStats([completedTurn], activeThread);
+    expect(stats.totalInputTokens).toBe(14_300);
+    expect(stats.totalCachedInputTokens).toBe(12_119);
+    expect(stats.averageCacheHitRate).toBeCloseTo(12_119 / 14_300, 6);
+  });
+
+  it("isolates the active provider thread and excludes dropped prompts and local commands", () => {
+    const turns: ReadonlyArray<ProviderTurnCacheUsageInput> = [
+      {
+        providerThreadId: retiredThreadId,
+        turnTokenUsage: {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          inputTokens: 50_000,
+          outputTokens: 500,
+          cachedInputTokens: 50_000,
+          hasSubagents: false,
+        },
+      },
+      {
+        providerThreadId: activeThreadId,
+        promptDropped: true,
+        turnTokenUsage: {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          inputTokens: 20_000,
+          outputTokens: 100,
+          cachedInputTokens: 0,
+          hasSubagents: false,
+        },
+      },
+      {
+        providerThreadId: activeThreadId,
+        tokenUsage: {
+          usedTokens: 30_000,
+          inputTokens: 30_000,
+          cachedInputTokens: 0,
+          updatedAt: lastTurnAt,
+        },
+        turnTokenUsage: {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          inputTokens: 30_000,
+          outputTokens: 50,
+          cachedInputTokens: 0,
+          localCommand: true,
+          hasSubagents: false,
+        },
+      },
+      {
+        providerThreadId: activeThreadId,
+        turnTokenUsage: {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          inputTokens: 10_000,
+          outputTokens: 200,
+          cachedInputTokens: 7_500,
+          hasSubagents: false,
+        },
+      },
+    ];
+
+    expect(deriveActiveProviderThreadCacheStats(turns, activeThread)).toEqual({
+      totalInputTokens: 10_000,
+      totalCachedInputTokens: 7_500,
+      averageCacheHitRate: 0.75,
+    });
+  });
+
+  it("clamps per-turn cachedInputTokens to inputTokens when a provider over-reports cache reads", () => {
+    const turns: ReadonlyArray<ProviderTurnCacheUsageInput> = [
+      {
+        providerThreadId: activeThreadId,
+        turnTokenUsage: {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          inputTokens: 1_000,
+          outputTokens: 50,
+          cachedInputTokens: 1_500,
+          hasSubagents: false,
+        },
+      },
+    ];
+
+    expect(deriveActiveProviderThreadCacheStats(turns, activeThread)).toEqual({
+      totalInputTokens: 1_000,
+      totalCachedInputTokens: 1_000,
+      averageCacheHitRate: 1,
+    });
   });
 });

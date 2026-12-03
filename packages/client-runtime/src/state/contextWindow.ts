@@ -1,4 +1,5 @@
 import {
+  isDeliveredProviderTurn,
   resolveIdleCompaction,
   type ModelSelection,
   type OrchestrationV2ProviderTurn,
@@ -41,6 +42,62 @@ export type ContextWindowSnapshot = NullableContextWindowUsage & {
   readonly remainingPercentage: number | null;
   readonly updatedAt: string;
 };
+
+export type ProviderTurnCacheUsageInput = Pick<
+  OrchestrationV2ProviderTurn,
+  "providerThreadId" | "promptDropped" | "tokenUsage" | "turnTokenUsage"
+>;
+
+export interface ProviderThreadCacheStats {
+  readonly totalInputTokens: number;
+  readonly totalCachedInputTokens: number;
+  readonly averageCacheHitRate: number | null;
+}
+
+/**
+ * Input-weighted average cache hit rate across the active provider thread's delivered model turns.
+ * Prefers finalized `turnTokenUsage` over live `tokenUsage`, and returns `null` when no turn has
+ * reported `cachedInputTokens` or total input is zero.
+ */
+export function deriveActiveProviderThreadCacheStats(
+  turns: ReadonlyArray<ProviderTurnCacheUsageInput>,
+  providerThread?: Pick<OrchestrationV2ProviderThread, "id"> | null,
+): ProviderThreadCacheStats {
+  let totalInputTokens = 0;
+  let totalCachedInputTokens = 0;
+  let hasReportedCache = false;
+
+  for (const turn of turns) {
+    if (providerThread != null && turn.providerThreadId !== providerThread.id) continue;
+    if (!isDeliveredProviderTurn(turn)) continue;
+    if (turn.turnTokenUsage?.localCommand === true) continue;
+
+    const turnInput = asFiniteNumber(turn.turnTokenUsage?.inputTokens);
+    const liveInput = asFiniteNumber(turn.tokenUsage?.inputTokens);
+    const useTurnUsage = turnInput !== null;
+    const inputTokens = useTurnUsage ? turnInput : liveInput;
+    if (inputTokens === null || inputTokens <= 0) continue;
+
+    const rawCached = useTurnUsage
+      ? asFiniteNumber(turn.turnTokenUsage?.cachedInputTokens)
+      : asFiniteNumber(turn.tokenUsage?.cachedInputTokens);
+
+    totalInputTokens += inputTokens;
+    if (rawCached !== null) {
+      hasReportedCache = true;
+      totalCachedInputTokens += Math.min(inputTokens, Math.max(0, rawCached));
+    }
+  }
+
+  return {
+    totalInputTokens,
+    totalCachedInputTokens,
+    averageCacheHitRate:
+      totalInputTokens > 0 && hasReportedCache
+        ? Math.min(1, Math.max(0, totalCachedInputTokens / totalInputTokens))
+        : null,
+  };
+}
 
 /**
  * Newest report by timestamp among the active provider thread's turns, since a provider switch leaves
