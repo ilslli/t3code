@@ -24,6 +24,27 @@ import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
 
+export const ANTIGRAVITY_USAGE_WINDOW_IDS = {
+  gemini: { session: "gemini-five-hour", weekly: "gemini-weekly" },
+  claudeGpt: { session: "claude-gpt-five-hour", weekly: "claude-gpt-weekly" },
+} as const;
+
+type AntigravityUsageWindows =
+  (typeof ANTIGRAVITY_USAGE_WINDOW_IDS)[keyof typeof ANTIGRAVITY_USAGE_WINDOW_IDS];
+export type AntigravityUsageWindowId = AntigravityUsageWindows[keyof AntigravityUsageWindows];
+
+export function antigravityUsageWindowMatchesModel(windowId: string, model: string): boolean {
+  const { gemini, claudeGpt } = ANTIGRAVITY_USAGE_WINDOW_IDS;
+  const modelId = model.slice(model.lastIndexOf("/") + 1);
+  if (windowId === gemini.session || windowId === gemini.weekly) {
+    return /^gemini(?:-|$)/i.test(modelId);
+  }
+  if (windowId === claudeGpt.session || windowId === claudeGpt.weekly) {
+    return /^(?:claude|gpt)(?:-|$)/i.test(modelId);
+  }
+  return true;
+}
+
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,
@@ -43,6 +64,8 @@ export function exhaustedUsageWindow(
   );
   if (model === undefined) return exhausted[0];
   switch (provider?.driver) {
+    case "antigravity":
+      return exhausted.find((window) => antigravityUsageWindowMatchesModel(window.id, model));
     case "cursor": {
       const api = exhausted.find((window) => window.id === "apiPercentUsed");
       const auto = exhausted.find((window) => window.id === "autoPercentUsed");

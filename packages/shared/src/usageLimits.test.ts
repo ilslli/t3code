@@ -11,6 +11,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   type LimitAccount,
+  antigravityUsageWindowMatchesModel,
   displayLimitWindows,
   cursorUsageWindowDetails,
   collectProviderUsageLimits,
@@ -28,6 +29,11 @@ import {
   resolveNewThreadModelSelection,
 } from "./usageLimits.ts";
 import { collectLimitNotices } from "./usageLimitsCopy.ts";
+
+it("keeps unrecognized quota windows available across Antigravity model families", () => {
+  expect(antigravityUsageWindowMatchesModel("custom-window", "custom-model")).toBe(true);
+  expect(antigravityUsageWindowMatchesModel("gemini-weekly", "custom-model")).toBe(false);
+});
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 
@@ -132,6 +138,18 @@ describe("new thread model fallback", () => {
     ["cursor", ["autoPercentUsed"], "composer-2.5", false, undefined, undefined],
     ["cursor", ["autoPercentUsed", "apiPercentUsed"], "composer-2.5", true, undefined, undefined],
     ["codex", ["individual"], "gpt-5.5", true, undefined, undefined],
+    ["antigravity", ["gemini-five-hour"], "gemini-4-carbon", true, undefined, undefined],
+    ["antigravity", ["gemini-weekly"], "gpt-oss-120b", false, undefined, undefined],
+    [
+      "antigravity",
+      ["claude-gpt-five-hour"],
+      "anthropic/claude-sonnet-4-6",
+      true,
+      undefined,
+      undefined,
+    ],
+    ["antigravity", ["claude-gpt-weekly"], "gpt-oss-120b", true, undefined, undefined],
+    ["antigravity", ["claude-gpt-weekly"], "gemini-4-carbon", false, undefined, undefined],
     ["opencode", ["go_weekly"], "opencode/big-pickle", false, undefined, undefined],
     ["opencode", ["go_weekly"], "opencode-go/big-pickle", true, undefined, undefined],
     ["opencode", ["budget_model"], "opencode/other", false, ["opencode/limited"], undefined],

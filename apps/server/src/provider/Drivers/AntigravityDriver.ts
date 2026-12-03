@@ -47,11 +47,13 @@ import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
+import { readAntigravityUsageLimits } from "../antigravityUsageLimits.ts";
 import {
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
   antigravityAuthUsesBrowser,
   buildAntigravityAcpSpawnInput,
+  hasAntigravitySavedSignIn,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
   resolveAntigravityInstanceDirectories,
@@ -745,6 +747,16 @@ export const AntigravityDriver: ProviderDriver<
       };
     });
 
+    const readUsageLimits = Effect.gen(function* () {
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-antigravity-usage-" });
+      const { spawn } = yield* prepareSpawn(cwd, processEnvironment);
+      return yield* readAntigravityUsageLimits({
+        command: spawn.command,
+        cwd,
+        env: spawn.env,
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+    }).pipe(Effect.scoped);
+
     const provider = yield* makeAntigravityProvider(settings, {
       environment: processEnvironment,
       stampIdentity: classifyModels,
@@ -774,6 +786,19 @@ export const AntigravityDriver: ProviderDriver<
         ),
       ),
       probe,
+      usageProbe: {
+        read: authFlow.withProcess(Effect.void, readUsageLimits).pipe(
+          Effect.scoped,
+          Effect.orElseSucceed(() => undefined),
+        ),
+        hasSavedSignIn:
+          auth.authMethod === "oauth-business" && authConfigIssue === null
+            ? Effect.succeed(true)
+            : hasAntigravitySavedSignIn(profileDirectory).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+              ),
+      },
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
       rememberRuntimeModes: (modes) =>
@@ -819,6 +844,7 @@ export const AntigravityDriver: ProviderDriver<
         provider
           .onSessionStarted(started, cwd, session)
           .pipe(Effect.andThen(authFlow.onSignedInElsewhere)),
+      onTurnSettled: provider.onTurnSettled,
       onSessionEvent: (event, cwd) => {
         if (event._tag === "ConfigOptionsUpdated") {
           return provider.onConfigOptionsUpdated(event.configOptions);

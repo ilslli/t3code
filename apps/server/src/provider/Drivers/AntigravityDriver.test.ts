@@ -29,6 +29,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -103,6 +104,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     /** Provider status saved by an earlier server run. */
     readonly statusCache?: (instanceId: ProviderInstanceId) => ServerProvider;
     readonly pathRuntime?: boolean;
+    readonly usageOutput?: string;
+    readonly usageExitCode?: number;
     readonly installState?: ProviderInstallState;
     /** The states an install started by `start` passes through, the first one included. */
     readonly installSteps?: ReadonlyArray<ProviderInstallState>;
@@ -189,6 +192,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     args: ReadonlyArray<string>;
     cwd: string | undefined;
     extendEnv: boolean | undefined;
+    windowsHide: boolean | undefined;
+    shell: boolean | string | undefined;
     environment: Record<string, string | undefined>;
     profileDirectory: string | undefined;
     forceFileStorage: string | undefined;
@@ -255,7 +260,23 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     Effect.gen(function* () {
       if (command._tag !== "StandardCommand")
         return yield* Effect.die("Unexpected process pipeline.");
-      const handle = yield* spawner.spawn(command);
+      const output = command.args[0] === "--print" ? (options.usageOutput ?? "") : undefined;
+      const handle =
+        output === undefined
+          ? yield* spawner.spawn(command)
+          : ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1),
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(options.usageExitCode ?? 0)),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.encodeText(Stream.make(output)),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            });
       const environment = command.options.env ?? {};
       const env = (name: string) => {
         const value = environment[name];
@@ -266,6 +287,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         args: command.args.map(String),
         cwd: command.options.cwd,
         extendEnv: command.options.extendEnv,
+        windowsHide: command.options.windowsHide,
+        shell: command.options.shell,
         environment: Object.fromEntries(Object.keys(environment).map((name) => [name, env(name)])),
         profileDirectory: env("GEMINI_HOME"),
         forceFileStorage: env("AGY_ACP_FORCE_FILE_STORAGE"),
@@ -372,6 +395,60 @@ const layerTest = ProviderHostLive.layer.pipe(
 );
 
 it.layer(layerTest)("AntigravityDriver", (it) => {
+  it.effect.each([
+    [0, "antigravity-oauth-token"],
+    [1, "acp_token.json"],
+  ] as const)(
+    "probes the saved Google account in an isolated process with exit code %i (%s)",
+    ([usageExitCode, tokenFile]) =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          usageExitCode,
+          usageOutput: [
+            "Gemini Models Weekly Limit Remaining 91%",
+            "Gemini Models Five Hour Limit Remaining 94%",
+            "Claude and GPT models Weekly Limit Remaining 100%",
+            "Claude and GPT models Five Hour Limit Remaining 100%",
+          ].join("\r\n"),
+          environment: [
+            { name: "DISPLAY", value: ":0" },
+            { name: "Wayland_Display", value: "wayland-0" },
+          ],
+        });
+        yield* h.instance.snapshot.refresh;
+        yield* h.instance.snapshot.refreshUsage ?? Effect.void;
+        expect(h.launches.filter((launch) => launch.args[0] === "--print")).toEqual([]);
+
+        const profile = h.path.join(h.profileDirectory, "antigravity-acp");
+        yield* h.fs.makeDirectory(profile, { recursive: true });
+        yield* h.fs.writeFileString(h.path.join(profile, tokenFile), "{}");
+        yield* h.instance.snapshot.refreshUsage ?? Effect.void;
+        const limits = (yield* h.instance.snapshot.getSnapshot).usageLimits;
+        if (usageExitCode === 0) {
+          expect(limits?.windows).toHaveLength(4);
+        } else {
+          expect(limits).toMatchObject({ windows: [], unavailable: { reason: "probeFailed" } });
+        }
+
+        const launches = h.launches.filter((launch) => launch.args[0] === "--print");
+        expect(launches).toHaveLength(1);
+        expect(launches[0]).toMatchObject({
+          command: h.first.executablePath,
+          args: ["--print", "/usage"],
+          profileDirectory: h.profileDirectory,
+          extendEnv: false,
+          windowsHide: true,
+          shell: false,
+          forceFileStorage: "1",
+          credentialKeys: [],
+          environment: { AGY_CLI_DISABLE_AUTO_UPDATE: "true", PATH: h.instancePath },
+        });
+        expect(launches[0]?.environment).not.toHaveProperty("DISPLAY");
+        expect(launches[0]?.environment).not.toHaveProperty("Wayland_Display");
+        expect(launches[0]?.cwd).toContain("t3-antigravity-usage-");
+      }),
+  );
+
   it.effect("starts a PATH agy from the version and commands in the saved provider status", () =>
     Effect.gen(function* () {
       const saved = (instanceId: ProviderInstanceId, type = "oauth-personal") =>
