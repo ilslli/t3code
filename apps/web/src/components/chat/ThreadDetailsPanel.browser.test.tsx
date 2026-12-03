@@ -1,10 +1,12 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   AuthSourceControlWriteScope,
+  DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
   ProjectId,
   ThreadId,
   type AuthSessionState,
+  type ClientSettings,
   type ScopedThreadRef,
   type ThreadPullRequestLink,
   type VcsRef,
@@ -12,7 +14,7 @@ import {
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const SCRATCH_ROOT = "/home/user/.t3/scratch";
 
@@ -172,6 +174,10 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
 
 import { render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import {
+  __resetClientSettingsPersistenceForTests,
+  __setClientSettingsForTests,
+} from "../../hooks/useSettings";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { PopoverCreateHandle } from "../ui/popover";
 import { ChatCanvasContext } from "./ChatCanvasContext";
@@ -203,7 +209,13 @@ function setup(input: {
   hasServerThread?: boolean;
   repo?: { currentBranch: string; refs: readonly VcsRef[] };
   draftId?: DraftId;
+  clientSettings?: Partial<ClientSettings>;
 }) {
+  if (input.clientSettings) {
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, ...input.clientSettings });
+  } else {
+    __resetClientSettingsPersistenceForTests();
+  }
   state.configLoaded = input.configLoaded ?? true;
   state.workspaceRoot = input.workspaceRoot;
   state.folder = input.folder;
@@ -244,6 +256,7 @@ function setup(input: {
     anchor: { current: anchor },
     handle: PopoverCreateHandle(),
     [Symbol.dispose]: () => {
+      __resetClientSettingsPersistenceForTests();
       if (input.draftId) useComposerDraftStore.getState().clearDraftThread(input.draftId);
       anchor.remove();
     },
@@ -336,7 +349,6 @@ function Panel({
         onAddProjectScript={scriptResult}
         onUpdateProjectScript={scriptResult}
         onDeleteProjectScript={scriptResult}
-        usage={{} as never}
         taskList={null}
       />
     </ChatCanvasContext>
@@ -470,4 +482,36 @@ it("updates the draft base branch instead of checking out a previous worktree wh
     worktreePath: null,
     envMode: "worktree",
   });
+});
+
+it("ignores legacy usage and context settings and omits them from the panel and menu", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work/plain",
+    folder: "/work/plain",
+    clientSettings: {
+      threadDetailsUsageEnabled: true,
+      threadDetailsItems: { usage: true, context: true },
+      threadDetailsOrder: ["usage", "context", "environment"],
+    },
+  });
+  await using _screen = await render(<Panel fixture={fixture} />);
+
+  const card = page.getByRole("region", { name: "Thread details" });
+  await expect.element(card).toBeVisible();
+  expect(document.querySelector('[data-thread-details-block-id="usage"]')).toBeNull();
+  expect(document.querySelector('[data-thread-details-block-id="context"]')).toBeNull();
+  await expect.element(page.getByRole("region", { name: "Usage limits" })).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("region", { name: "Context window" }))
+    .not.toBeInTheDocument();
+
+  await userEvent.click(card, { button: "right" });
+  await expect.element(page.getByText("Show in thread details")).toBeVisible();
+  await expect.element(page.getByRole("menuitemcheckbox", { name: "Machine load" })).toBeVisible();
+  await expect
+    .element(page.getByRole("menuitemcheckbox", { name: "Usage limits" }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("menuitemcheckbox", { name: "Context window" }))
+    .not.toBeInTheDocument();
 });
