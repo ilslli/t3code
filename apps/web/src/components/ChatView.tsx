@@ -389,7 +389,7 @@ import { ComposerSurface } from "./chat/ComposerSurface";
 import { resolveThreadSyncPhase } from "../threadSync";
 import { hasAvailableCompactionProvider } from "./chat/compaction.logic";
 import {
-  deriveActiveProviderThreadCacheStats,
+  deriveActiveProviderThreadSessionMetrics,
   deriveLatestContextWindowSnapshot,
   hasDismissedResumeCompaction,
   latestProviderTurnTokenUsage,
@@ -1735,10 +1735,13 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadLiveTokenUsage,
     activeProviderThread,
   );
-  const activeAverageCacheHitRate = deriveActiveProviderThreadCacheStats(
-    serverProjection?.providerTurns ?? [],
-    activeProviderThread,
-  ).averageCacheHitRate;
+  const activeSessionMetrics = deriveActiveProviderThreadSessionMetrics({
+    turns: serverProjection?.providerTurns ?? [],
+    turnItems: serverProjection?.turnItems ?? EMPTY_TURN_ITEMS,
+    providerThread: activeProviderThread,
+    contextWindow: activeContextWindow,
+  });
+  const activeAverageCacheHitRate = activeSessionMetrics.averageCacheHitRate;
   const pendingBackgroundTasks = deriveThreadPendingBackgroundTasks(serverProjection);
   const activeWorkStartedAt =
     deriveActiveWorkStartedAt(activeActivityRun, activeRuntime, localDispatchStartedAt) ??
@@ -4230,6 +4233,7 @@ export default function ChatView(props: ChatViewProps) {
                                 <ComposerUsageBar
                                   contextWindow={activeContextWindow}
                                   averageCacheHitRate={activeAverageCacheHitRate}
+                                  sessionMetrics={activeSessionMetrics}
                                 />
                               </div>
                             )}

@@ -21,6 +21,9 @@ import type { ThreadStructure, ThreadStructureTurnItem } from "./models.ts";
 
 // Fallback TTL: Claude's 1h cache plus slack.
 const CLAUDE_RESUME_COMPACTION_FALLBACK_MS = 70 * 60_000;
+// Avoid misleading tok/s spikes when tool execution covers almost the entire turn.
+const MIN_EFFECTIVE_GENERATION_MS = 500;
+const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
 
 // A typed `/compact`, with or without instructions, is already the compaction. Queueing a
 // bare one ahead of it would run an uninstructed compaction first and charge for two.
@@ -28,6 +31,34 @@ export const COMPACT_COMMAND_PATTERN = /^\/compact(?:\s|$)/i;
 
 function asFiniteNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function toEpochMs(value: DateTime.Utc | string | null | undefined): number | null {
+  if (value == null) return null;
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  const ms = DateTime.toEpochMillis(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function mergeIntervalDurationMs(intervals: ReadonlyArray<readonly [number, number]>): number {
+  if (intervals.length === 0) return 0;
+  const sorted = [...intervals].sort((left, right) => left[0] - right[0] || left[1] - right[1]);
+  let total = 0;
+  let [currentStart, currentEnd] = sorted[0]!;
+  for (let index = 1; index < sorted.length; index += 1) {
+    const [nextStart, nextEnd] = sorted[index]!;
+    if (nextStart <= currentEnd) {
+      if (nextEnd > currentEnd) currentEnd = nextEnd;
+    } else {
+      total += currentEnd - currentStart;
+      currentStart = nextStart;
+      currentEnd = nextEnd;
+    }
+  }
+  return total + (currentEnd - currentStart);
 }
 
 type NullableContextWindowUsage = {
@@ -52,6 +83,378 @@ export interface ProviderThreadCacheStats {
   readonly totalInputTokens: number;
   readonly totalCachedInputTokens: number;
   readonly averageCacheHitRate: number | null;
+}
+
+export type ProviderTurnSessionMetricInput = Pick<
+  OrchestrationV2ProviderTurn,
+  | "id"
+  | "providerThreadId"
+  | "status"
+  | "startedAt"
+  | "completedAt"
+  | "promptDropped"
+  | "tokenUsage"
+  | "turnTokenUsage"
+  | "model"
+>;
+
+export type ProviderThreadTurnItemMetricInput = Pick<
+  ThreadStructureTurnItem,
+  "type" | "status" | "providerThreadId" | "providerTurnId" | "startedAt" | "completedAt"
+> & {
+  readonly updatedAt?: DateTime.Utc | string | null | undefined;
+  readonly input?: unknown;
+};
+
+export interface ProviderThreadSessionMetricsInput {
+  readonly turns: ReadonlyArray<ProviderTurnSessionMetricInput>;
+  readonly turnItems: ReadonlyArray<ProviderThreadTurnItemMetricInput>;
+  readonly providerThread?:
+    | Pick<OrchestrationV2ProviderThread, "id" | "contextUsage" | "updatedAt">
+    | null
+    | undefined;
+  readonly contextWindow?: ContextWindowSnapshot | null | undefined;
+  readonly nowMs?: number | undefined;
+}
+
+export interface ProviderThreadSessionMetrics {
+  readonly usedTokens: number | null;
+  readonly maxTokens: number | null;
+  readonly remainingTokens: number | null;
+  readonly usedPercentage: number | null;
+  readonly autoCompactThreshold: number | null;
+  readonly compactsAutomatically: boolean | null;
+  readonly compactionCount: number;
+  readonly averageCacheHitRate: number | null;
+  readonly totalCachedInputTokens: number;
+  readonly totalCacheInputTokens: number;
+  readonly totalCacheCreationTokens: number | null;
+  readonly promptCacheExpiresAt: string | null;
+  readonly totalInputTokens: number | null;
+  readonly totalOutputTokens: number | null;
+  readonly totalReasoningTokens: number | null;
+  readonly turnCount: number;
+  readonly stepCount: number;
+  readonly toolCallCount: number;
+  readonly commandExecutionCount: number;
+  readonly fileChangeCount: number;
+  readonly subagentCount: number;
+  readonly totalDurationMs: number | null;
+  readonly effectiveGenerationMs: number | null;
+  readonly outputTokensPerSecond: number | null;
+  readonly models: ReadonlyArray<string>;
+  readonly cost: { readonly amount: number; readonly currency: string } | null;
+}
+
+/**
+ * Summarizes session-wide context, cache, token, activity, timing, and effective output-speed
+ * metrics for the active provider thread, excluding dropped prompts and local-command turns.
+ */
+export function deriveActiveProviderThreadSessionMetrics(
+  input: ProviderThreadSessionMetricsInput,
+): ProviderThreadSessionMetrics {
+  const { turns, turnItems, providerThread, contextWindow, nowMs } = input;
+  const cacheStats = deriveActiveProviderThreadCacheStats(turns, providerThread);
+
+  const eligibleTurns: Array<ProviderTurnSessionMetricInput> = [];
+  const eligibleTurnIds = new Set<OrchestrationV2ProviderTurn["id"]>();
+  const excludedTurnIds = new Set<OrchestrationV2ProviderTurn["id"]>();
+
+  let hasInput = false;
+  let totalInputTokens = 0;
+  let hasOutput = false;
+  let totalOutputTokens = 0;
+  let hasReasoning = false;
+  let totalReasoningTokens = 0;
+  let hasCacheCreation = false;
+  let totalCacheCreationTokens = 0;
+
+  let latestLiveTurn: ProviderTurnSessionMetricInput | null = null;
+  let latestLiveUpdatedAtMs = Number.NEGATIVE_INFINITY;
+  const models: Array<string> = [];
+  const seenModels = new Set<string>();
+
+  const recordModel = (raw: string | undefined) => {
+    const trimmed = raw?.trim();
+    if (!trimmed || seenModels.has(trimmed)) return;
+    seenModels.add(trimmed);
+    models.push(trimmed);
+  };
+
+  for (const turn of turns) {
+    const belongsToActiveThread =
+      providerThread == null || turn.providerThreadId === providerThread.id;
+    const isEligible =
+      belongsToActiveThread &&
+      isDeliveredProviderTurn(turn) &&
+      turn.turnTokenUsage?.localCommand !== true;
+
+    if (!isEligible) {
+      excludedTurnIds.add(turn.id);
+      continue;
+    }
+
+    eligibleTurns.push(turn);
+    eligibleTurnIds.add(turn.id);
+
+    const turnInput =
+      asFiniteNumber(turn.turnTokenUsage?.inputTokens) ??
+      asFiniteNumber(turn.tokenUsage?.inputTokens);
+    if (turnInput !== null && turnInput >= 0) {
+      hasInput = true;
+      totalInputTokens += turnInput;
+    }
+
+    const turnOutput =
+      asFiniteNumber(turn.turnTokenUsage?.outputTokens) ??
+      asFiniteNumber(turn.tokenUsage?.outputTokens);
+    if (turnOutput !== null && turnOutput >= 0) {
+      hasOutput = true;
+      totalOutputTokens += turnOutput;
+    }
+
+    const turnReasoning =
+      asFiniteNumber(turn.turnTokenUsage?.reasoningTokens) ??
+      asFiniteNumber(turn.tokenUsage?.reasoningOutputTokens);
+    if (turnReasoning !== null && turnReasoning >= 0) {
+      hasReasoning = true;
+      totalReasoningTokens += turnReasoning;
+    }
+
+    const turnCacheCreation = asFiniteNumber(turn.turnTokenUsage?.cacheCreationTokens);
+    if (turnCacheCreation !== null && turnCacheCreation >= 0) {
+      hasCacheCreation = true;
+      totalCacheCreationTokens += turnCacheCreation;
+    }
+
+    if (turn.tokenUsage !== undefined) {
+      const updatedAtMs = Date.parse(turn.tokenUsage.updatedAt);
+      if (
+        latestLiveTurn === null ||
+        (Number.isFinite(updatedAtMs) && updatedAtMs >= latestLiveUpdatedAtMs)
+      ) {
+        latestLiveTurn = turn;
+        latestLiveUpdatedAtMs = Number.isFinite(updatedAtMs) ? updatedAtMs : latestLiveUpdatedAtMs;
+      }
+    }
+
+    recordModel(turn.model);
+    for (const reportedModel of turn.turnTokenUsage?.models ?? []) {
+      recordModel(reportedModel);
+    }
+  }
+
+  let compactionCount = 0;
+  let toolCallCount = 0;
+  let commandExecutionCount = 0;
+  let fileChangeCount = 0;
+  let subagentCount = 0;
+
+  const toolItemsByTurn = new Map<
+    OrchestrationV2ProviderTurn["id"],
+    Array<ProviderThreadTurnItemMetricInput>
+  >();
+  const unassignedToolItems: Array<ProviderThreadTurnItemMetricInput> = [];
+
+  for (const item of turnItems) {
+    if (item.type === "command_execution" && item.input === WORKSPACE_PREPARATION_INPUT) {
+      continue;
+    }
+    if (
+      providerThread != null &&
+      item.providerThreadId != null &&
+      item.providerThreadId !== providerThread.id
+    ) {
+      continue;
+    }
+    if (item.providerTurnId != null && excludedTurnIds.has(item.providerTurnId)) {
+      continue;
+    }
+
+    if (item.type === "compaction") {
+      if (item.status === "completed") compactionCount += 1;
+      continue;
+    }
+
+    if (
+      providerThread != null &&
+      item.providerThreadId == null &&
+      (item.providerTurnId == null || !eligibleTurnIds.has(item.providerTurnId))
+    ) {
+      continue;
+    }
+
+    let isToolStep = false;
+    switch (item.type) {
+      case "dynamic_tool":
+      case "file_search":
+      case "web_search":
+        toolCallCount += 1;
+        isToolStep = true;
+        break;
+      case "command_execution":
+        commandExecutionCount += 1;
+        isToolStep = true;
+        break;
+      case "file_change":
+        fileChangeCount += 1;
+        isToolStep = true;
+        break;
+      case "subagent":
+        subagentCount += 1;
+        break;
+      default:
+        break;
+    }
+
+    if (isToolStep) {
+      if (item.providerTurnId != null) {
+        const list = toolItemsByTurn.get(item.providerTurnId);
+        if (list !== undefined) list.push(item);
+        else toolItemsByTurn.set(item.providerTurnId, [item]);
+      } else {
+        unassignedToolItems.push(item);
+      }
+    }
+  }
+
+  let hasTimedTurn = false;
+  let totalDurationMs = 0;
+  let effectiveGenerationMs = 0;
+  let speedOutputTokens = 0;
+  let speedEffectiveMs = 0;
+
+  for (const turn of eligibleTurns) {
+    const turnStartMs = toEpochMs(turn.startedAt);
+    const turnEndMs =
+      toEpochMs(turn.completedAt) ??
+      (turn.status === "running" ? (nowMs ?? toEpochMs(turn.tokenUsage?.updatedAt)) : null);
+    if (turnStartMs === null || turnEndMs === null || turnEndMs <= turnStartMs) {
+      continue;
+    }
+
+    const turnDurationMs = turnEndMs - turnStartMs;
+    hasTimedTurn = true;
+    totalDurationMs += turnDurationMs;
+
+    const candidateItems = [...(toolItemsByTurn.get(turn.id) ?? []), ...unassignedToolItems];
+    const toolIntervals: Array<readonly [number, number]> = [];
+    for (const item of candidateItems) {
+      const rawStart = toEpochMs(item.startedAt);
+      if (rawStart === null) continue;
+      const rawEnd =
+        toEpochMs(item.completedAt) ??
+        (item.status === "running" || item.status === "waiting"
+          ? (nowMs ?? toEpochMs(item.updatedAt))
+          : toEpochMs(item.updatedAt));
+      if (rawEnd === null) continue;
+      const clampedStart = Math.max(turnStartMs, rawStart);
+      const clampedEnd = Math.min(turnEndMs, rawEnd);
+      if (clampedEnd > clampedStart) {
+        toolIntervals.push([clampedStart, clampedEnd]);
+      }
+    }
+
+    const mergedToolMs = mergeIntervalDurationMs(toolIntervals);
+    const turnEffectiveMs = Math.max(0, turnDurationMs - mergedToolMs);
+    effectiveGenerationMs += turnEffectiveMs;
+
+    const turnOutput =
+      asFiniteNumber(turn.turnTokenUsage?.outputTokens) ??
+      asFiniteNumber(turn.tokenUsage?.outputTokens);
+    if (turnOutput !== null && turnOutput >= 0) {
+      speedOutputTokens += turnOutput;
+      speedEffectiveMs += turnEffectiveMs;
+    }
+  }
+
+  const latestLiveUsage = latestLiveTurn?.tokenUsage;
+  let promptCacheExpiresAt: string | null = null;
+  if (latestLiveUsage?.promptCacheExpiresAt !== undefined) {
+    if (Number.isFinite(Date.parse(latestLiveUsage.promptCacheExpiresAt))) {
+      promptCacheExpiresAt = latestLiveUsage.promptCacheExpiresAt;
+    }
+  } else if (
+    latestLiveUsage?.promptCacheTtlMs !== undefined &&
+    Number.isFinite(latestLiveUsage.promptCacheTtlMs) &&
+    latestLiveUsage.promptCacheTtlMs > 0
+  ) {
+    const baseMs = toEpochMs(latestLiveTurn?.startedAt) ?? toEpochMs(latestLiveUsage.updatedAt);
+    if (baseMs !== null) {
+      promptCacheExpiresAt = DateTime.formatIso(
+        DateTime.makeUnsafe(baseMs + latestLiveUsage.promptCacheTtlMs),
+      );
+    }
+  }
+
+  const fallbackUsage = providerThread?.contextUsage;
+  const rawCost = contextWindow?.cost ?? fallbackUsage?.cost ?? null;
+  const cost =
+    rawCost !== null &&
+    Number.isFinite(rawCost.amount) &&
+    rawCost.amount >= 0 &&
+    rawCost.currency.trim().length > 0
+      ? { amount: rawCost.amount, currency: rawCost.currency.trim() }
+      : null;
+
+  const computedStepCount = toolCallCount + commandExecutionCount + fileChangeCount;
+  const fallbackToolUses = asFiniteNumber(contextWindow?.toolUses ?? fallbackUsage?.toolUses);
+  const stepCount =
+    computedStepCount > 0
+      ? computedStepCount
+      : fallbackToolUses !== null && fallbackToolUses > 0
+        ? fallbackToolUses
+        : 0;
+
+  const fallbackDurationMs = asFiniteNumber(contextWindow?.durationMs ?? fallbackUsage?.durationMs);
+  const resolvedTotalDurationMs = hasTimedTurn
+    ? totalDurationMs
+    : fallbackDurationMs !== null && fallbackDurationMs > 0
+      ? fallbackDurationMs
+      : null;
+
+  return {
+    usedTokens: contextWindow?.usedTokens ?? asFiniteNumber(fallbackUsage?.usedTokens),
+    maxTokens: contextWindow?.maxTokens ?? asFiniteNumber(fallbackUsage?.maxTokens),
+    remainingTokens: contextWindow?.remainingTokens ?? null,
+    usedPercentage: contextWindow?.usedPercentage ?? null,
+    autoCompactThreshold:
+      contextWindow?.autoCompactThreshold ??
+      asFiniteNumber(latestLiveUsage?.autoCompactThreshold) ??
+      asFiniteNumber(fallbackUsage?.autoCompactThreshold),
+    compactsAutomatically:
+      contextWindow?.compactsAutomatically ?? fallbackUsage?.compactsAutomatically ?? null,
+    compactionCount,
+    averageCacheHitRate: cacheStats.averageCacheHitRate,
+    totalCachedInputTokens: cacheStats.totalCachedInputTokens,
+    totalCacheInputTokens: cacheStats.totalInputTokens,
+    totalCacheCreationTokens: hasCacheCreation ? totalCacheCreationTokens : null,
+    promptCacheExpiresAt,
+    totalInputTokens: hasInput
+      ? totalInputTokens
+      : (contextWindow?.inputTokens ?? asFiniteNumber(fallbackUsage?.inputTokens)),
+    totalOutputTokens: hasOutput
+      ? totalOutputTokens
+      : (contextWindow?.outputTokens ?? asFiniteNumber(fallbackUsage?.outputTokens)),
+    totalReasoningTokens: hasReasoning
+      ? totalReasoningTokens
+      : (contextWindow?.reasoningOutputTokens ??
+        asFiniteNumber(fallbackUsage?.reasoningOutputTokens)),
+    turnCount: eligibleTurns.length,
+    stepCount,
+    toolCallCount,
+    commandExecutionCount,
+    fileChangeCount,
+    subagentCount,
+    totalDurationMs: resolvedTotalDurationMs,
+    effectiveGenerationMs: hasTimedTurn ? effectiveGenerationMs : null,
+    outputTokensPerSecond:
+      speedOutputTokens > 0 && speedEffectiveMs >= MIN_EFFECTIVE_GENERATION_MS
+        ? speedOutputTokens / (speedEffectiveMs / 1_000)
+        : null,
+    models,
+    cost,
+  };
 }
 
 /**

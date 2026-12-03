@@ -1,9 +1,14 @@
 import "~/index.css";
 
-import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
-import { describe, expect, it } from "vite-plus/test";
+import type {
+  ContextWindowSnapshot,
+  ProviderThreadSessionMetrics,
+} from "@t3tools/client-runtime/state/context-window";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { TooltipProvider } from "../ui/tooltip";
 import { ComposerSurface } from "./ComposerSurface";
 import { ComposerUsageBar } from "./ComposerUsageBar";
 
@@ -175,9 +180,47 @@ describe("ComposerUsageBar", () => {
     expect(narrowBar.scrollWidth).toBeLessThanOrEqual(narrowBar.clientWidth + 1);
   });
 
-  it("renders Chinese context label and aria-label under zh locale", async () => {
+  it("renders Chinese context label, aria-label, and tooltip labels under zh locale", async () => {
+    const metrics: ProviderThreadSessionMetrics = {
+      usedTokens: 120_000,
+      maxTokens: 200_000,
+      remainingTokens: 80_000,
+      usedPercentage: 60,
+      autoCompactThreshold: 160_000,
+      compactsAutomatically: true,
+      compactionCount: 1,
+      averageCacheHitRate: 0.8,
+      totalCachedInputTokens: 40_000,
+      totalCacheInputTokens: 50_000,
+      totalCacheCreationTokens: 2_000,
+      promptCacheExpiresAt: "2026-12-03T05:05:30.000Z",
+      totalInputTokens: 50_000,
+      totalOutputTokens: 1_000,
+      totalReasoningTokens: 200,
+      turnCount: 2,
+      stepCount: 3,
+      toolCallCount: 2,
+      commandExecutionCount: 1,
+      fileChangeCount: 0,
+      subagentCount: 1,
+      totalDurationMs: 65_000,
+      effectiveGenerationMs: 20_000,
+      outputTokensPerSecond: 50,
+      models: ["claude-opus-4-6"],
+      cost: { amount: 0.25, currency: "USD" },
+    };
+
+    using _now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-03T05:01:18.000Z"));
     await using screen = await render(
-      <ComposerUsageBar contextWindow={contextSnapshot()} averageCacheHitRate={0.8} />,
+      <TooltipProvider delay={0}>
+        <div style={{ paddingTop: 280 }}>
+          <ComposerUsageBar
+            contextWindow={contextSnapshot({ autoCompactThreshold: 160_000 })}
+            averageCacheHitRate={0.8}
+            sessionMetrics={metrics}
+          />
+        </div>
+      </TooltipProvider>,
       { locale: "zh" },
     );
 
@@ -185,5 +228,172 @@ describe("ComposerUsageBar", () => {
     await expect
       .element(screen.getByRole("progressbar", { name: "上下文：已使用 60%，缓存命中 80%" }))
       .toBeVisible();
+
+    const trigger = screen.container.querySelector<HTMLElement>(
+      '[data-slot="composer-context-cache-bar"]',
+    )!;
+    await userEvent.hover(trigger);
+
+    await expect.element(page.getByText("自动压缩阈值")).toBeVisible();
+    await expect.element(page.getByText("压缩次数")).toBeVisible();
+    await expect.element(page.getByText("缓存命中")).toBeVisible();
+    await expect.element(page.getByText("缓存写入")).toBeVisible();
+    await expect.element(page.getByText("缓存过期")).toBeVisible();
+    await expect.element(page.getByText("4 分 12 秒")).toBeVisible();
+    await expect.element(page.getByText("累计输入")).toBeVisible();
+    await expect.element(page.getByText("累计输出")).toBeVisible();
+    await expect.element(page.getByText("推理 token")).toBeVisible();
+    await expect.element(page.getByText("输出速度")).toBeVisible();
+    await expect.element(page.getByText("执行模型")).toBeVisible();
+    await expect.element(page.getByText("费用")).toBeVisible();
+  });
+
+  it("shows a structured session metrics tooltip on hover over the context bar", async () => {
+    const fullMetrics: ProviderThreadSessionMetrics = {
+      usedTokens: 125_000,
+      maxTokens: 200_000,
+      remainingTokens: 75_000,
+      usedPercentage: 62.5,
+      autoCompactThreshold: 160_000,
+      compactsAutomatically: true,
+      compactionCount: 2,
+      averageCacheHitRate: 0.8,
+      totalCachedInputTokens: 40_000,
+      totalCacheInputTokens: 50_000,
+      totalCacheCreationTokens: 4_200,
+      promptCacheExpiresAt: "2026-12-03T05:05:30.000Z",
+      totalInputTokens: 50_000,
+      totalOutputTokens: 1_500,
+      totalReasoningTokens: 450,
+      turnCount: 3,
+      stepCount: 6,
+      toolCallCount: 3,
+      commandExecutionCount: 2,
+      fileChangeCount: 1,
+      subagentCount: 1,
+      totalDurationMs: 125_000,
+      effectiveGenerationMs: 20_000,
+      outputTokensPerSecond: 75,
+      models: ["claude-opus-4-6"],
+      cost: { amount: 0.42, currency: "USD" },
+    };
+
+    using _now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-03T05:01:18.000Z"));
+    await using screen = await render(
+      <TooltipProvider delay={0}>
+        <div style={{ paddingTop: 280 }}>
+          <ComposerUsageBar
+            contextWindow={contextSnapshot({
+              usedTokens: 125_000,
+              maxTokens: 200_000,
+              usedPercentage: 62.5,
+              autoCompactThreshold: 160_000,
+            })}
+            averageCacheHitRate={0.8}
+            sessionMetrics={fullMetrics}
+          />
+        </div>
+      </TooltipProvider>,
+    );
+
+    expect(document.querySelector('[data-slot="composer-context-tooltip"]')).toBeNull();
+
+    const trigger = screen.container.querySelector<HTMLElement>(
+      '[data-slot="composer-context-cache-bar"]',
+    )!;
+    await userEvent.hover(trigger);
+
+    await expect.element(page.getByText("125,000 / 200,000 (63%)")).toBeVisible();
+    await expect.element(page.getByText("Auto-compact")).toBeVisible();
+    await expect.element(page.getByText("160,000")).toBeVisible();
+    await expect.element(page.getByText("Compactions")).toBeVisible();
+    await expect.element(page.getByText("80% (40K / 50K)")).toBeVisible();
+    await expect.element(page.getByText("Cache write")).toBeVisible();
+    await expect.element(page.getByText("4.20K")).toBeVisible();
+    await expect.element(page.getByText("Cache expires")).toBeVisible();
+    await expect.element(page.getByText("4m 12s")).toBeVisible();
+    await expect.element(page.getByText("Input tokens")).toBeVisible();
+    await expect.element(page.getByText("Output tokens")).toBeVisible();
+    await expect.element(page.getByText("1.50K")).toBeVisible();
+    await expect.element(page.getByText("Reasoning")).toBeVisible();
+    await expect.element(page.getByText("450")).toBeVisible();
+    await expect.element(page.getByText("Turns")).toBeVisible();
+    await expect.element(page.getByText("Steps")).toBeVisible();
+    await expect.element(page.getByText("Subagents")).toBeVisible();
+    await expect.element(page.getByText("Duration")).toBeVisible();
+    await expect.element(page.getByText("2m 5s")).toBeVisible();
+    await expect.element(page.getByText("Output speed")).toBeVisible();
+    await expect.element(page.getByText("75 tok/s")).toBeVisible();
+    await expect.element(page.getByText("claude-opus-4-6")).toBeVisible();
+    await expect.element(page.getByText("$0.42")).toBeVisible();
+
+    const sections = document.querySelectorAll('[data-slot="composer-context-tooltip-section"]');
+    expect(sections.length).toBe(5);
+  });
+
+  it("omits empty sections and rows in the hover tooltip when optional metrics are absent", async () => {
+    const emptyMetrics: ProviderThreadSessionMetrics = {
+      usedTokens: 18_400,
+      maxTokens: null,
+      remainingTokens: null,
+      usedPercentage: null,
+      autoCompactThreshold: null,
+      compactsAutomatically: null,
+      compactionCount: 0,
+      averageCacheHitRate: null,
+      totalCachedInputTokens: 0,
+      totalCacheInputTokens: 0,
+      totalCacheCreationTokens: null,
+      promptCacheExpiresAt: null,
+      totalInputTokens: null,
+      totalOutputTokens: null,
+      totalReasoningTokens: null,
+      turnCount: 0,
+      stepCount: 0,
+      toolCallCount: 0,
+      commandExecutionCount: 0,
+      fileChangeCount: 0,
+      subagentCount: 0,
+      totalDurationMs: null,
+      effectiveGenerationMs: null,
+      outputTokensPerSecond: null,
+      models: [],
+      cost: null,
+    };
+
+    await using screen = await render(
+      <TooltipProvider delay={0}>
+        <div style={{ paddingTop: 120 }}>
+          <ComposerUsageBar
+            contextWindow={contextSnapshot({
+              usedTokens: 18_400,
+              maxTokens: null,
+              remainingTokens: null,
+              usedPercentage: null,
+              remainingPercentage: null,
+              autoCompactThreshold: null,
+            })}
+            averageCacheHitRate={null}
+            sessionMetrics={emptyMetrics}
+          />
+        </div>
+      </TooltipProvider>,
+    );
+
+    const trigger = screen.container.querySelector<HTMLElement>(
+      '[data-slot="composer-context-cache-bar"]',
+    )!;
+    await userEvent.hover(trigger);
+
+    await expect.element(page.getByText("18,400 tokens")).toBeVisible();
+
+    const tooltip = document.querySelector<HTMLElement>('[data-slot="composer-context-tooltip"]')!;
+    expect(tooltip.querySelectorAll('[data-slot="composer-context-tooltip-section"]').length).toBe(
+      1,
+    );
+    expect(tooltip.querySelectorAll('[data-slot="composer-context-tooltip-row"]').length).toBe(1);
+    expect(tooltip.textContent).not.toContain("Cache hit");
+    expect(tooltip.textContent).not.toContain("Output speed");
+    expect(tooltip.textContent).not.toContain("Cost");
   });
 });

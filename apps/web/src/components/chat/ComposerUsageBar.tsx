@@ -1,9 +1,17 @@
-import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
-import { useGT } from "gt-react";
+import type {
+  ContextWindowSnapshot,
+  ProviderThreadSessionMetrics,
+} from "@t3tools/client-runtime/state/context-window";
+import { useGT, useLocale, useMessages } from "gt-react";
 import type { ReactNode } from "react";
 
+import { useNowSecond } from "../../hooks/useNowSecond";
 import { cn } from "../../lib/utils";
-import { deriveComposerContextBarView } from "./ComposerUsageBar.logic";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import {
+  deriveComposerContextBarView,
+  deriveComposerContextTooltipView,
+} from "./ComposerUsageBar.logic";
 
 export interface ComposerContextCacheBarProps {
   readonly contextWindow: ContextWindowSnapshot;
@@ -111,9 +119,68 @@ export function ComposerContextCacheBar({
   );
 }
 
+// Mounted only inside TooltipPopup so the 1s countdown clock subscribes only while hovered.
+function ComposerContextTooltipContent({
+  contextWindow,
+  averageCacheHitRate,
+  sessionMetrics,
+}: {
+  readonly contextWindow: ContextWindowSnapshot;
+  readonly averageCacheHitRate: number | null;
+  readonly sessionMetrics?: ProviderThreadSessionMetrics | null | undefined;
+}) {
+  const m = useMessages();
+  const locale = useLocale();
+  const nowMs = useNowSecond();
+  const view = deriveComposerContextTooltipView({
+    contextWindow,
+    averageCacheHitRate,
+    sessionMetrics,
+    nowMs,
+    resolve: m,
+    locale,
+  });
+
+  return (
+    <div
+      data-slot="composer-context-tooltip"
+      className="flex w-64 flex-col gap-1.5 py-0.5 text-2xs leading-snug"
+    >
+      {view.sections.map((section, index) => (
+        <div
+          key={section.id}
+          data-slot="composer-context-tooltip-section"
+          data-section-id={section.id}
+          className={cn("flex flex-col gap-1", index > 0 && "border-t border-border/60 pt-1.5")}
+        >
+          {section.rows.map((row) => (
+            <div
+              key={row.id}
+              data-slot="composer-context-tooltip-row"
+              data-row-id={row.id}
+              className="flex items-baseline justify-between gap-3"
+            >
+              <span className="shrink-0 text-muted-foreground">{row.label}</span>
+              <span
+                className={cn(
+                  "min-w-0 truncate text-end font-medium text-foreground tabular-nums",
+                  row.mono && "font-mono",
+                )}
+              >
+                {row.value}
+              </span>
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export interface ComposerUsageBarProps {
   readonly contextWindow: ContextWindowSnapshot | null;
   readonly averageCacheHitRate: number | null;
+  readonly sessionMetrics?: ProviderThreadSessionMetrics | null | undefined;
   /** Optional custom left slot (for example, wrapping `ComposerContextCacheBar` with a tooltip). */
   readonly leading?: ReactNode;
   /** Optional right-aligned content such as provider quota indicators. */
@@ -124,18 +191,38 @@ export interface ComposerUsageBarProps {
 export function ComposerUsageBar({
   contextWindow,
   averageCacheHitRate,
+  sessionMetrics,
   leading,
   trailing,
   className,
 }: ComposerUsageBarProps) {
+  const effectiveCacheHitRate = averageCacheHitRate ?? sessionMetrics?.averageCacheHitRate ?? null;
   const leftContent =
     leading !== undefined ? (
       leading
     ) : contextWindow !== null ? (
-      <ComposerContextCacheBar
-        contextWindow={contextWindow}
-        averageCacheHitRate={averageCacheHitRate}
-      />
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <div
+              tabIndex={0}
+              className="inline-flex min-w-0 cursor-default items-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            />
+          }
+        >
+          <ComposerContextCacheBar
+            contextWindow={contextWindow}
+            averageCacheHitRate={effectiveCacheHitRate}
+          />
+        </TooltipTrigger>
+        <TooltipPopup side="top" align="start" sideOffset={6}>
+          <ComposerContextTooltipContent
+            contextWindow={contextWindow}
+            averageCacheHitRate={effectiveCacheHitRate}
+            sessionMetrics={sessionMetrics}
+          />
+        </TooltipPopup>
+      </Tooltip>
     ) : null;
 
   if (leftContent == null && trailing == null) return null;
