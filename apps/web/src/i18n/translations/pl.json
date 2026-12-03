@@ -10440,9 +10440,14 @@
   "3e9118144635f8e4": "Output speed",
   "84b73c62a8b6d37a": "Model",
   "d57eef71f53204b9": "Koszt",
+  "b7d2b3e87fd73e81": ["Zostało ", ["remaining"], "%"],
+  "f39cb9c5e2ccae9a": ["Resets momentarily · ", ["time"]],
+  "faee49a94a7f52f7": ["Reset za ", ["duration"], " · ", ["time"]],
   "04478f2d75b9e4e3": ["Context: ", ["used"], "% used, ", ["cacheHit"], "% cached"],
   "a082cfba804653ff": ["Kontekst: ", ["used"], "% w użyciu"],
   "c881c77ced4aa81e": ["Kontekst: ", ["usedTokens"], " tokenów w użyciu"],
+  "9f443f10279b2781": "Refresh usage limits",
+  "2e9a6585b67178ab": [["label"], ": zostało ", ["remaining"], "%"],
   "07937f191225f79b": [
     [
       "count",
@@ -11408,7 +11413,6 @@
   "dd447f5d45485234": [["usedTokens"], " tokenów w użyciu"],
   "e284d76bb8a2f715": [["used"], " z ", ["max"], " tokenów"],
   "95937b8d260b6a03": ["pozostało ", ["timeLeft"], "% okna"],
-  "faee49a94a7f52f7": ["Reset za ", ["duration"], " · ", ["time"]],
   "97e259062514b692": ["pozostało ", ["left"], "%"],
   "b2623d5adf5b4887": [["label"], ": pozostało ", ["left"], "%"],
   "8e3bdf76bd97ef90": "Zalogowane konta",
@@ -23071,7 +23075,6 @@
   "31f9b9adac633168": "Brak pozostałego kredytu resetu.",
   "24b652dda26e8062": "Ten kredyt został już wykorzystany.",
   "db30cb90467b0d08": [["label"], ": zostało ", ["remaining"], "%, ", ["resetsIn"]],
-  "2e9a6585b67178ab": [["label"], ": zostało ", ["remaining"], "%"],
   "c87fc6747c147890": [
     ["label"],
     ": zostało ",
@@ -23090,7 +23093,6 @@
     "%"
   ],
   "6977df3fb154ad9c": ["Zostało ", ["remaining"], "% · okna zostało ", ["timeLeft"], "%"],
-  "b7d2b3e87fd73e81": ["Zostało ", ["remaining"], "%"],
   "8916271b7399914a": ["Resetuje się ", ["resetsAt"], " · ", ["resetsIn"]],
   "655e5ff47f47156c": ["Resetuje się ", ["resetsAt"]],
   "c517732cc9303a51": "Używanie…",

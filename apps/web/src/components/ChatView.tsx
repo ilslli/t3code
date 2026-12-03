@@ -8,7 +8,11 @@ import {
 } from "./chat/runtimeModeConfig";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import {
+  resolveNewThreadModelSelection,
+  resolveProviderModelUsageWindows,
+} from "@t3tools/shared/usageLimits";
+import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
@@ -609,6 +613,19 @@ export default function ChatView(props: ChatViewProps) {
     label: "load earlier thread history",
     reportFailure: false,
   });
+  const canRefreshUsageLimits = useAtomValue(
+    serverEnvironment.refreshProviders.permissionAtom(environmentId),
+  );
+  const refreshUsageLimitProviders = useAtomCommand(serverEnvironment.refreshProviders, {
+    reportFailure: false,
+  });
+  const onRefreshComposerQuotaStable = useStableCallback(() =>
+    refreshUsageLimits(
+      environmentId,
+      () => refreshUsageLimitProviders({ environmentId, input: { limitsOnly: true } }),
+      false,
+    ),
+  );
   const { environments } = useEnvironments();
   const providersByEnvironment = useEnvironmentProviders();
   const primaryEnvironment = usePrimaryEnvironment();
@@ -1742,6 +1759,13 @@ export default function ChatView(props: ChatViewProps) {
     contextWindow: activeContextWindow,
   });
   const activeAverageCacheHitRate = activeSessionMetrics.averageCacheHitRate;
+  const activeQuotaWindows = resolveProviderModelUsageWindows({
+    providerInstanceId: activeProviderInstanceId,
+    model: activeUsageModel,
+    providers: providerStatuses,
+    sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
+    now: Date.parse(`${nowMinute}:00Z`),
+  });
   const pendingBackgroundTasks = deriveThreadPendingBackgroundTasks(serverProjection);
   const activeWorkStartedAt =
     deriveActiveWorkStartedAt(activeActivityRun, activeRuntime, localDispatchStartedAt) ??
@@ -2082,7 +2106,8 @@ export default function ChatView(props: ChatViewProps) {
       isGitRepo,
       showEnvironmentIndicator: showComposerEnvironmentIndicator,
     });
-  const showComposerUsageBar = composerMounted && activeContextWindow !== null;
+  const showComposerUsageBar =
+    composerMounted && (activeContextWindow !== null || activeQuotaWindows.length > 0);
   const terminalShortcutLabelOptions = {
     context: {
       terminalFocus: true,
@@ -4234,6 +4259,10 @@ export default function ChatView(props: ChatViewProps) {
                                   contextWindow={activeContextWindow}
                                   averageCacheHitRate={activeAverageCacheHitRate}
                                   sessionMetrics={activeSessionMetrics}
+                                  quotaWindows={activeQuotaWindows}
+                                  onRefreshQuota={
+                                    canRefreshUsageLimits ? onRefreshComposerQuotaStable : undefined
+                                  }
                                 />
                               </div>
                             )}

@@ -9523,9 +9523,14 @@
   "3e9118144635f8e4": "Output speed",
   "84b73c62a8b6d37a": "Model",
   "d57eef71f53204b9": "Custo",
+  "b7d2b3e87fd73e81": [["remaining"], "% restante"],
+  "f39cb9c5e2ccae9a": ["Resets momentarily · ", ["time"]],
+  "faee49a94a7f52f7": ["Renova em ", ["duration"], " · ", ["time"]],
   "04478f2d75b9e4e3": ["Context: ", ["used"], "% used, ", ["cacheHit"], "% cached"],
   "a082cfba804653ff": ["Contexto: ", ["used"], "% usado"],
   "c881c77ced4aa81e": ["Contexto: ", ["usedTokens"], " tokens usados"],
+  "9f443f10279b2781": "Refresh usage limits",
+  "2e9a6585b67178ab": [["label"], ": ", ["remaining"], "% restante"],
   "07937f191225f79b": [
     [
       "count",
@@ -10467,7 +10472,6 @@
   "dd447f5d45485234": [["usedTokens"], " tokens usados"],
   "e284d76bb8a2f715": [["used"], " de ", ["max"], " tokens"],
   "95937b8d260b6a03": [["timeLeft"], "% da janela restante"],
-  "faee49a94a7f52f7": ["Renova em ", ["duration"], " · ", ["time"]],
   "97e259062514b692": [["left"], "% restante"],
   "b2623d5adf5b4887": [["label"], ": ", ["left"], "% restante"],
   "8e3bdf76bd97ef90": "Contas conectadas",
@@ -21485,7 +21489,6 @@
   "31f9b9adac633168": "Nenhum crédito de redefinição restante.",
   "24b652dda26e8062": "Esse crédito já foi resgatado.",
   "db30cb90467b0d08": [["label"], ": ", ["remaining"], "% restante, ", ["resetsIn"]],
-  "2e9a6585b67178ab": [["label"], ": ", ["remaining"], "% restante"],
   "c87fc6747c147890": [
     ["label"],
     ": ",
@@ -21504,7 +21507,6 @@
     "% da janela restante"
   ],
   "6977df3fb154ad9c": [["remaining"], "% restante · ", ["timeLeft"], "% da janela restante"],
-  "b7d2b3e87fd73e81": [["remaining"], "% restante"],
   "8916271b7399914a": ["Redefine ", ["resetsAt"], " · ", ["resetsIn"]],
   "655e5ff47f47156c": ["Redefine ", ["resetsAt"]],
   "c517732cc9303a51": "Usando…",

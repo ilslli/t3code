@@ -2,11 +2,16 @@ import type {
   ContextWindowSnapshot,
   ProviderThreadSessionMetrics,
 } from "@t3tools/client-runtime/state/context-window";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts";
+import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { formatCount, formatTokens } from "@t3tools/shared/usageFormat";
+import { remainingPercent } from "@t3tools/shared/usageLimits";
+import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-react";
 
 import { getActiveLocale, m, type MessageResolver } from "../../i18n/messages";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
+import { formatUpcomingTimestamp } from "../../timestampFormat";
 
 export type ComposerContextBarTone = "error" | "warning" | null;
 
@@ -421,4 +426,124 @@ export function deriveComposerContextTooltipView(input: {
   }
 
   return { sections };
+}
+
+export type ComposerQuotaTone = "healthy" | "warning" | "error";
+
+export interface ComposerQuotaRingItem {
+  readonly key: string;
+  readonly id: string;
+  readonly shortLabel: string;
+  readonly label: string;
+  readonly remainingPercent: number;
+  readonly tone: ComposerQuotaTone;
+  readonly resetsAt: string | undefined;
+  readonly window: ServerProviderUsageWindow;
+}
+
+export interface ComposerQuotaTooltipView {
+  readonly label: string;
+  readonly remainingLabel: string;
+  readonly resetLine: string | null;
+}
+
+export function deriveComposerQuotaTone(remaining: number): ComposerQuotaTone {
+  const clamped = Number.isFinite(remaining) ? Math.max(0, Math.min(100, remaining)) : 0;
+  if (clamped <= 10) return "error";
+  if (clamped <= 20) return "warning";
+  return "healthy";
+}
+
+export function formatShortQuotaWindowLabel(
+  window: Pick<ServerProviderUsageWindow, "id" | "kind" | "label" | "windowDurationMins">,
+): string {
+  const mins = window.windowDurationMins;
+  if (mins !== undefined && Number.isFinite(mins) && mins > 0) {
+    if (mins >= 1440 && mins % 1440 === 0) return `${mins / 1440}d`;
+    if (mins >= 60 && mins % 60 === 0) return `${mins / 60}h`;
+    if (mins >= 1440) return `${Math.round(mins / 1440)}d`;
+    return `${Math.round(mins)}m`;
+  }
+  switch (window.kind) {
+    case "session":
+      return "5h";
+    case "weekly":
+      return "7d";
+    case "monthly":
+      return "30d";
+    default:
+      return window.label;
+  }
+}
+
+export function deriveComposerQuotaRingItems(
+  windows: ReadonlyArray<ServerProviderUsageWindow>,
+): ReadonlyArray<ComposerQuotaRingItem> {
+  const baseLabels = windows.map((window) => formatShortQuotaWindowLabel(window));
+  const labelCounts = new Map<string, number>();
+  for (const label of baseLabels) {
+    labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+  }
+  const idCounts = new Map<string, number>();
+  for (const window of windows) {
+    idCounts.set(window.id, (idCounts.get(window.id) ?? 0) + 1);
+  }
+
+  return windows.map((window, index) => {
+    const baseLabel = baseLabels[index]!;
+    let shortLabel = baseLabel;
+    if ((labelCounts.get(baseLabel) ?? 0) > 1 && window.id.startsWith("seven_day_")) {
+      const suffix = window.label.split("·").at(1)?.trim();
+      if (suffix) {
+        shortLabel = `${baseLabel} ${suffix}`;
+      }
+    }
+    const left = remainingPercent(window);
+    return {
+      key: (idCounts.get(window.id) ?? 0) > 1 ? `${window.id}:${index}` : window.id,
+      id: window.id,
+      shortLabel,
+      label: window.label,
+      remainingPercent: left,
+      tone: deriveComposerQuotaTone(left),
+      resetsAt: window.resetsAt,
+      window,
+    };
+  });
+}
+
+export function deriveComposerQuotaTooltipView(input: {
+  readonly window: ServerProviderUsageWindow;
+  readonly nowMs: number;
+  readonly timestampFormat: TimestampFormat;
+  readonly resolve?: MessageResolver | undefined;
+}): ComposerQuotaTooltipView {
+  const resolve = input.resolve ?? m;
+  const remaining = remainingPercent(input.window);
+  const remainingLabel = resolve(msg`${{ remaining }}% left`);
+  const resetsAtMs = input.window.resetsAt ? Date.parse(input.window.resetsAt) : Number.NaN;
+
+  let resetLine: string | null = null;
+  if (input.window.resetsAt && Number.isFinite(resetsAtMs) && resetsAtMs > input.nowMs) {
+    const time = formatUpcomingTimestamp(
+      input.window.resetsAt,
+      input.timestampFormat,
+      input.nowMs,
+      undefined,
+      resolve,
+    );
+    const remainingMs = resetsAtMs - input.nowMs;
+    resetLine =
+      remainingMs < 60_000
+        ? resolve(msg`Resets momentarily · ${{ time }}`)
+        : resolve(
+            msg`Resets in ${{ duration: formatDuration(remainingMs, resolve) }} · ${{ time }}`,
+          );
+  }
+
+  return {
+    label: input.window.label,
+    remainingLabel,
+    resetLine,
+  };
 }

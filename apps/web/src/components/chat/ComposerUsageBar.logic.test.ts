@@ -2,12 +2,17 @@ import type {
   ContextWindowSnapshot,
   ProviderThreadSessionMetrics,
 } from "@t3tools/client-runtime/state/context-window";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   deriveComposerContextBarView,
   deriveComposerContextTooltipView,
+  deriveComposerQuotaRingItems,
+  deriveComposerQuotaTone,
+  deriveComposerQuotaTooltipView,
   formatSessionCost,
+  formatShortQuotaWindowLabel,
 } from "./ComposerUsageBar.logic";
 
 function snapshot(overrides: Partial<ContextWindowSnapshot> = {}): ContextWindowSnapshot {
@@ -286,5 +291,166 @@ describe("deriveComposerContextTooltipView", () => {
     expect(costRow?.value).toBe("$0.0042");
 
     expect(formatSessionCost({ amount: 1.5, currency: "credits" }, "en")).toBe("1.50 credits");
+  });
+});
+
+describe("deriveComposerQuotaTone", () => {
+  it.each([
+    [0, "error"],
+    [10, "error"],
+    [11, "warning"],
+    [20, "warning"],
+    [21, "healthy"],
+    [98, "healthy"],
+    [100, "healthy"],
+  ] as const)("maps %i% remaining to %s", (remaining, expected) => {
+    expect(deriveComposerQuotaTone(remaining)).toBe(expected);
+  });
+});
+
+describe("formatShortQuotaWindowLabel", () => {
+  it.each([
+    [
+      { id: "five_hour", kind: "session" as const, label: "Session", windowDurationMins: 300 },
+      "5h",
+    ],
+    [
+      {
+        id: "gemini-weekly",
+        kind: "weekly" as const,
+        label: "Gemini · Weekly",
+        windowDurationMins: 10_080,
+      },
+      "7d",
+    ],
+    [
+      { id: "monthly", kind: "monthly" as const, label: "Monthly", windowDurationMins: 43_200 },
+      "30d",
+    ],
+    [{ id: "hourly", kind: "session" as const, label: "Hourly", windowDurationMins: 60 }, "1h"],
+    [{ id: "custom", kind: "other" as const, label: "Burst", windowDurationMins: 90 }, "90m"],
+    [{ id: "session_fallback", kind: "session" as const, label: "Session" }, "5h"],
+    [{ id: "weekly_fallback", kind: "weekly" as const, label: "Weekly" }, "7d"],
+    [{ id: "monthly_spend", kind: "monthly" as const, label: "Monthly spend" }, "30d"],
+    [{ id: "custom_other", kind: "other" as const, label: "Credits" }, "Credits"],
+  ])("formats %j as %s", (window, expected) => {
+    expect(formatShortQuotaWindowLabel(window)).toBe(expected);
+  });
+});
+
+describe("deriveComposerQuotaRingItems", () => {
+  it("builds ring items with remaining percent, tone, short labels, and disambiguates scoped collisions", () => {
+    const windows: ServerProviderUsageWindow[] = [
+      {
+        id: "five_hour",
+        kind: "session",
+        label: "Session",
+        usedPercent: 2,
+        windowDurationMins: 300,
+        resetsAt: "2026-12-03T10:00:00.000Z",
+      },
+      {
+        id: "seven_day",
+        kind: "weekly",
+        label: "Weekly",
+        usedPercent: 80,
+        windowDurationMins: 10_080,
+        resetsAt: "2026-12-08T08:00:00.000Z",
+      },
+      {
+        id: "seven_day_sonnet",
+        kind: "weekly",
+        label: "Weekly · Sonnet",
+        usedPercent: 90,
+        windowDurationMins: 10_080,
+        resetsAt: "2026-12-08T08:00:00.000Z",
+      },
+    ];
+
+    const items = deriveComposerQuotaRingItems(windows);
+    expect(
+      items.map(({ id, shortLabel, remainingPercent, tone }) => ({
+        id,
+        shortLabel,
+        remainingPercent,
+        tone,
+      })),
+    ).toEqual([
+      { id: "five_hour", shortLabel: "5h", remainingPercent: 98, tone: "healthy" },
+      { id: "seven_day", shortLabel: "7d", remainingPercent: 20, tone: "warning" },
+      { id: "seven_day_sonnet", shortLabel: "7d Sonnet", remainingPercent: 10, tone: "error" },
+    ]);
+  });
+});
+
+describe("deriveComposerQuotaTooltipView", () => {
+  const nowMs = Date.parse("2026-12-03T05:00:00.000Z");
+
+  it("includes full label, remaining percent, reset countdown, and formatted reset time", () => {
+    const view = deriveComposerQuotaTooltipView({
+      window: {
+        id: "gemini-five-hour",
+        kind: "session",
+        label: "Gemini · 5 hours",
+        usedPercent: 6,
+        windowDurationMins: 300,
+        resetsAt: "2026-12-03T07:15:00.000Z",
+      },
+      nowMs,
+      timestampFormat: "24-hour",
+    });
+
+    expect(view.label).toBe("Gemini · 5 hours");
+    expect(view.remainingLabel).toBe("94% left");
+    expect(view.resetLine).toContain("Resets in 2h 15m");
+    expect(view.resetLine).toContain("·");
+  });
+
+  it("omits resetLine for unactivated windows without resetsAt or with past resetsAt", () => {
+    const unactivated = deriveComposerQuotaTooltipView({
+      window: {
+        id: "claude-gpt-five-hour",
+        kind: "session",
+        label: "Claude and GPT · 5 hours",
+        usedPercent: 0,
+        windowDurationMins: 300,
+      },
+      nowMs,
+      timestampFormat: "24-hour",
+    });
+    expect(unactivated.label).toBe("Claude and GPT · 5 hours");
+    expect(unactivated.remainingLabel).toBe("100% left");
+    expect(unactivated.resetLine).toBeNull();
+
+    const expired = deriveComposerQuotaTooltipView({
+      window: {
+        id: "five_hour",
+        kind: "session",
+        label: "Session",
+        usedPercent: 10,
+        windowDurationMins: 300,
+        resetsAt: "2026-12-03T04:59:00.000Z",
+      },
+      nowMs,
+      timestampFormat: "24-hour",
+    });
+    expect(expired.resetLine).toBeNull();
+  });
+
+  it("formats sub-minute resets as momentarily", () => {
+    const momentary = deriveComposerQuotaTooltipView({
+      window: {
+        id: "five_hour",
+        kind: "session",
+        label: "Session",
+        usedPercent: 95,
+        windowDurationMins: 300,
+        resetsAt: "2026-12-03T05:00:30.000Z",
+      },
+      nowMs,
+      timestampFormat: "24-hour",
+    });
+    expect(momentary.resetLine).toContain("Resets momentarily");
+    expect(momentary.resetLine).toContain("·");
   });
 });

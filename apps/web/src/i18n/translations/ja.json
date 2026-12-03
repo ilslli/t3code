@@ -9003,9 +9003,14 @@
   "3e9118144635f8e4": "Output speed",
   "84b73c62a8b6d37a": "Model",
   "d57eef71f53204b9": "コスト",
+  "b7d2b3e87fd73e81": ["残り ", ["remaining"], "%"],
+  "f39cb9c5e2ccae9a": ["Resets momentarily · ", ["time"]],
+  "faee49a94a7f52f7": [["duration"], " 後にリセット · ", ["time"]],
   "04478f2d75b9e4e3": ["Context: ", ["used"], "% used, ", ["cacheHit"], "% cached"],
   "a082cfba804653ff": ["コンテキスト: ", ["used"], "% 使用"],
   "c881c77ced4aa81e": ["コンテキスト: ", ["usedTokens"], " トークン使用"],
+  "9f443f10279b2781": "Refresh usage limits",
+  "2e9a6585b67178ab": [["label"], ": 残り ", ["remaining"], "%"],
   "07937f191225f79b": [
     [
       "count",
@@ -9951,7 +9956,6 @@
   "dd447f5d45485234": [["usedTokens"], " トークン使用"],
   "e284d76bb8a2f715": [["used"], " / ", ["max"], " トークン"],
   "95937b8d260b6a03": ["期間の残り ", ["timeLeft"], "%"],
-  "faee49a94a7f52f7": [["duration"], " 後にリセット · ", ["time"]],
   "97e259062514b692": ["残り ", ["left"], "%"],
   "b2623d5adf5b4887": [["label"], ": 残り ", ["left"], "%"],
   "8e3bdf76bd97ef90": "サインイン済みのアカウント",
@@ -20570,7 +20574,6 @@
   "31f9b9adac633168": "リセットクレジットが残っていません。",
   "24b652dda26e8062": "そのクレジットはすでに使用済みです。",
   "db30cb90467b0d08": [["label"], ": 残り ", ["remaining"], "%、", ["resetsIn"]],
-  "2e9a6585b67178ab": [["label"], ": 残り ", ["remaining"], "%"],
   "c87fc6747c147890": [
     ["label"],
     ": 残り ",
@@ -20582,7 +20585,6 @@
   ],
   "d5f8adfb2413e4cc": [["label"], ": 残り ", ["remaining"], "%、期間の残り ", ["timeLeft"], "%"],
   "6977df3fb154ad9c": ["残り ", ["remaining"], "% · 期間の残り ", ["timeLeft"], "%"],
-  "b7d2b3e87fd73e81": ["残り ", ["remaining"], "%"],
   "8916271b7399914a": [["resetsAt"], " にリセット · ", ["resetsIn"]],
   "655e5ff47f47156c": [["resetsAt"], " にリセット"],
   "c517732cc9303a51": "使用中…",

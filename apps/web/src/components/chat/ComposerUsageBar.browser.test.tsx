@@ -4,6 +4,7 @@ import type {
   ContextWindowSnapshot,
   ProviderThreadSessionMetrics,
 } from "@t3tools/client-runtime/state/context-window";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -210,6 +211,17 @@ describe("ComposerUsageBar", () => {
       cost: { amount: 0.25, currency: "USD" },
     };
 
+    const quotaWindows: ServerProviderUsageWindow[] = [
+      {
+        id: "gemini-five-hour",
+        kind: "session",
+        label: "Gemini · 5 hours",
+        usedPercent: 6,
+        windowDurationMins: 300,
+        resetsAt: "2026-12-03T07:15:00.000Z",
+      },
+    ];
+
     using _now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-03T05:01:18.000Z"));
     await using screen = await render(
       <TooltipProvider delay={0}>
@@ -218,6 +230,8 @@ describe("ComposerUsageBar", () => {
             contextWindow={contextSnapshot({ autoCompactThreshold: 160_000 })}
             averageCacheHitRate={0.8}
             sessionMetrics={metrics}
+            quotaWindows={quotaWindows}
+            onRefreshQuota={vi.fn()}
           />
         </div>
       </TooltipProvider>,
@@ -228,6 +242,7 @@ describe("ComposerUsageBar", () => {
     await expect
       .element(screen.getByRole("progressbar", { name: "上下文：已使用 60%，缓存命中 80%" }))
       .toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "刷新用量限制" })).toBeVisible();
 
     const trigger = screen.container.querySelector<HTMLElement>(
       '[data-slot="composer-context-cache-bar"]',
@@ -395,5 +410,190 @@ describe("ComposerUsageBar", () => {
     expect(tooltip.textContent).not.toContain("Cache hit");
     expect(tooltip.textContent).not.toContain("Output speed");
     expect(tooltip.textContent).not.toContain("Cost");
+  });
+
+  it("renders quota rings without pace dots, applies 3-tier dynamic tones, and separates items with ·", async () => {
+    const quotaWindows: ServerProviderUsageWindow[] = [
+      {
+        id: "gemini-five-hour",
+        kind: "session",
+        label: "Gemini · 5 hours",
+        usedPercent: 2,
+        windowDurationMins: 300,
+        resetsAt: "2026-12-03T07:15:00.000Z",
+      },
+      {
+        id: "gemini-weekly",
+        kind: "weekly",
+        label: "Gemini · Weekly",
+        usedPercent: 80,
+        windowDurationMins: 10_080,
+        resetsAt: "2026-12-08T08:22:00.000Z",
+      },
+      {
+        id: "monthly-cap",
+        kind: "monthly",
+        label: "Monthly",
+        usedPercent: 90,
+        windowDurationMins: 43_200,
+      },
+    ];
+
+    await using screen = await render(
+      <TooltipProvider delay={0}>
+        <div style={{ width: 640 }}>
+          <ComposerUsageBar
+            contextWindow={contextSnapshot()}
+            averageCacheHitRate={0.75}
+            quotaWindows={quotaWindows}
+          />
+        </div>
+      </TooltipProvider>,
+    );
+
+    await expect.element(screen.getByText("5h")).toBeVisible();
+    await expect.element(screen.getByText("98%")).toBeVisible();
+    await expect.element(screen.getByText("7d")).toBeVisible();
+    await expect.element(screen.getByText("20%")).toBeVisible();
+    await expect.element(screen.getByText("30d")).toBeVisible();
+    await expect.element(screen.getByText("10%")).toBeVisible();
+
+    const items = screen.container.querySelectorAll<HTMLElement>(
+      '[data-slot="composer-quota-ring-item"]',
+    );
+    expect(items.length).toBe(3);
+    expect(items[0]?.dataset.tone).toBe("healthy");
+    expect(items[1]?.dataset.tone).toBe("warning");
+    expect(items[2]?.dataset.tone).toBe("error");
+
+    const separators = screen.container.querySelectorAll('[data-slot="composer-quota-separator"]');
+    expect(separators.length).toBe(2);
+    expect(separators[0]?.textContent).toBe("·");
+
+    for (const item of items) {
+      const svg = item.querySelector<SVGSVGElement>('[data-slot="composer-quota-ring-svg"]');
+      expect(svg).not.toBeNull();
+      // Only track + remaining arc circles: strictly no pace dot.
+      const circles = svg!.querySelectorAll("circle");
+      expect(circles.length).toBe(2);
+      expect(circles[0]?.getAttribute("data-slot")).toBe("composer-quota-ring-track");
+      expect(circles[1]?.getAttribute("data-slot")).toBe("composer-quota-ring-arc");
+      expect(svg!.querySelector('[data-slot*="pace"]')).toBeNull();
+    }
+
+    const healthyArc = items[0]!.querySelector<SVGCircleElement>(
+      '[data-slot="composer-quota-ring-arc"]',
+    )!;
+    const warningArc = items[1]!.querySelector<SVGCircleElement>(
+      '[data-slot="composer-quota-ring-arc"]',
+    )!;
+    const errorArc = items[2]!.querySelector<SVGCircleElement>(
+      '[data-slot="composer-quota-ring-arc"]',
+    )!;
+    expect(getComputedStyle(healthyArc).stroke).not.toBe(getComputedStyle(warningArc).stroke);
+    expect(getComputedStyle(warningArc).stroke).not.toBe(getComputedStyle(errorArc).stroke);
+    expect(getComputedStyle(healthyArc).stroke).not.toBe(getComputedStyle(errorArc).stroke);
+  });
+
+  it("shows reset countdown in quota hover tooltip and omits reset line for unactivated windows", async () => {
+    const quotaWindows: ServerProviderUsageWindow[] = [
+      {
+        id: "gemini-five-hour",
+        kind: "session",
+        label: "Gemini · 5 hours",
+        usedPercent: 6,
+        windowDurationMins: 300,
+        resetsAt: "2026-12-03T07:15:00.000Z",
+      },
+      {
+        id: "claude-gpt-five-hour",
+        kind: "session",
+        label: "Claude and GPT · 5 hours",
+        usedPercent: 0,
+        windowDurationMins: 300,
+      },
+    ];
+
+    using _now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-03T05:00:00.000Z"));
+    await using screen = await render(
+      <TooltipProvider delay={0}>
+        <div style={{ paddingTop: 180, width: 640 }}>
+          <ComposerUsageBar
+            contextWindow={null}
+            averageCacheHitRate={null}
+            quotaWindows={quotaWindows}
+          />
+        </div>
+      </TooltipProvider>,
+    );
+
+    const activeRing = screen.container.querySelector<HTMLElement>(
+      '[data-window-id="gemini-five-hour"]',
+    )!;
+    await userEvent.hover(activeRing);
+
+    await expect.element(page.getByText("Gemini · 5 hours")).toBeVisible();
+    await expect.element(page.getByText("94% left")).toBeVisible();
+    await expect.element(page.getByText(/Resets in 2h 15m/)).toBeVisible();
+
+    const unactivatedRing = screen.container.querySelector<HTMLElement>(
+      '[data-window-id="claude-gpt-five-hour"]',
+    )!;
+    await userEvent.hover(unactivatedRing);
+
+    await expect.element(page.getByText("Claude and GPT · 5 hours")).toBeVisible();
+    await expect.element(page.getByText("100% left")).toBeVisible();
+    expect(document.querySelector('[data-slot="composer-quota-tooltip-reset"]')).toBeNull();
+  });
+
+  it("navigates to /usage when clicking a quota ring and triggers manual refresh on click", async () => {
+    const onRefreshQuota = vi.fn().mockResolvedValue(undefined);
+    const quotaWindows: ServerProviderUsageWindow[] = [
+      {
+        id: "five_hour",
+        kind: "session",
+        label: "Session",
+        usedPercent: 10,
+        windowDurationMins: 300,
+        resetsAt: "2026-12-03T08:00:00.000Z",
+      },
+    ];
+
+    await using screen = await render(
+      <TooltipProvider delay={0}>
+        <ComposerUsageBar
+          contextWindow={null}
+          averageCacheHitRate={null}
+          quotaWindows={quotaWindows}
+          onRefreshQuota={onRefreshQuota}
+        />
+      </TooltipProvider>,
+      { router: "/threads/1" },
+    );
+
+    const refreshButton = screen.getByRole("button", { name: "Refresh usage limits" });
+    await expect.element(refreshButton).toBeVisible();
+    await userEvent.click(refreshButton);
+    expect(onRefreshQuota).toHaveBeenCalledTimes(1);
+
+    const ringLink = screen.container.querySelector<HTMLElement>('[data-window-id="five_hour"]')!;
+    await userEvent.click(ringLink);
+    await vi.waitFor(() => {
+      expect(screen.router?.state.location.pathname).toBe("/usage");
+    });
+  });
+
+  it("silently hides the right quota area when no quota windows are available", async () => {
+    await using screen = await render(
+      <ComposerUsageBar
+        contextWindow={contextSnapshot()}
+        averageCacheHitRate={0.5}
+        quotaWindows={[]}
+      />,
+    );
+
+    await expect.element(screen.getByText("Context")).toBeVisible();
+    expect(screen.container.querySelector('[data-slot="composer-quota-rings"]')).toBeNull();
+    expect(screen.container.querySelector('[data-slot="composer-usage-bar-trailing"]')).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 import {
-  type EnvironmentId,
+  EnvironmentId,
   type ModelSelection,
   type ServerSettings,
   type ProjectId,
@@ -43,6 +43,92 @@ export function antigravityUsageWindowMatchesModel(windowId: string, model: stri
     return /^(?:claude|gpt)(?:-|$)/i.test(modelId);
   }
   return true;
+}
+
+const CLAUDE_SCOPED_WINDOW_PREFIX = "seven_day_";
+
+function normalizeModelScopeToken(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+}
+
+const DEFAULT_WINDOW_DURATION_MINS: Record<ServerProviderUsageWindow["kind"], number> = {
+  session: 300,
+  weekly: 10_080,
+  monthly: 43_200,
+  other: Number.POSITIVE_INFINITY,
+};
+
+function effectiveWindowDurationMins(
+  window: Pick<ServerProviderUsageWindow, "kind" | "windowDurationMins">,
+): number {
+  return window.windowDurationMins !== undefined &&
+    Number.isFinite(window.windowDurationMins) &&
+    window.windowDurationMins > 0
+    ? window.windowDurationMins
+    : DEFAULT_WINDOW_DURATION_MINS[window.kind];
+}
+
+export function usageWindowMatchesModel(
+  window: Pick<ServerProviderUsageWindow, "id" | "modelIds" | "providerIds">,
+  driver: ServerProvider["driver"],
+  model: string | null | undefined,
+): boolean {
+  const normalizedModel = model?.trim();
+  if (!normalizedModel) return true;
+  if (window.modelIds !== undefined && !window.modelIds.includes(normalizedModel)) {
+    return false;
+  }
+  if (
+    window.providerIds !== undefined &&
+    !window.providerIds.includes(normalizedModel.split("/")[0] ?? "")
+  ) {
+    return false;
+  }
+  switch (driver) {
+    case "antigravity":
+      return antigravityUsageWindowMatchesModel(window.id, normalizedModel);
+    case "claudeAgent":
+      if (window.id.startsWith(CLAUDE_SCOPED_WINDOW_PREFIX)) {
+        return normalizeModelScopeToken(normalizedModel).includes(
+          window.id.slice(CLAUDE_SCOPED_WINDOW_PREFIX.length),
+        );
+      }
+      return true;
+    case "cursor": {
+      const usesAuto = /^(auto|default|grok|composer)/i.test(normalizedModel);
+      if (window.id === "autoPercentUsed") return usesAuto;
+      if (window.id === "apiPercentUsed") return !usesAuto;
+      return true;
+    }
+    case "opencode":
+      return !window.id.startsWith("go_") || normalizedModel.startsWith("opencode-go/");
+    default:
+      return true;
+  }
+}
+
+export function sortUsageWindowsByDuration<
+  T extends Pick<ServerProviderUsageWindow, "kind" | "windowDurationMins">,
+>(windows: readonly T[]): T[] {
+  return [...windows].sort(
+    (left, right) =>
+      effectiveWindowDurationMins(left) - effectiveWindowDurationMins(right) ||
+      WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind],
+  );
+}
+
+export function filterUsageWindowsForModel(
+  windows: readonly ServerProviderUsageWindow[],
+  driver: ServerProvider["driver"],
+  model: string | null | undefined,
+): ServerProviderUsageWindow[] {
+  const matched = windows.filter((window) => usageWindowMatchesModel(window, driver, model));
+  const filtered =
+    driver === "cursor" &&
+    matched.some((window) => window.id === "autoPercentUsed" || window.id === "apiPercentUsed")
+      ? matched.filter((window) => window.id !== "totalPercentUsed")
+      : matched;
+  return sortUsageWindowsByDuration(filtered);
 }
 
 export function exhaustedUsageWindow(
@@ -1112,4 +1198,112 @@ export function collectProviderUsageLimits(
     }
   }
   return { createdAt: DateTime.formatIso(DateTime.makeUnsafe(now)), accounts, notices };
+}
+
+// collectLimitAccounts keys its input by environment; resolution reads one, so any id serves.
+const RESOLUTION_ENVIRONMENT = EnvironmentId.make("model-usage-windows");
+
+function resolveHubPoolWindows(
+  driver: ServerProvider["driver"],
+  model: string | null,
+  providers: readonly ServerProvider[],
+  sources: UsageLimitSourceSnapshots,
+  now: number,
+): ServerProviderUsageWindow[] {
+  const routes = hubRoutes(sources, driver, model);
+  const routed = sources.map((source) => ({
+    ...source,
+    accounts: source.accounts.filter(routes),
+  }));
+  const readable = routed
+    .flatMap((source) => source.accounts)
+    .filter(
+      (account) =>
+        !account.usageLimits.needsUsageAccess && limitsNotice(account.usageLimits) === null,
+    );
+  if (readable.length === 0) return [];
+  const signedIn = providers.filter((provider) =>
+    readable.some(
+      (account) =>
+        account.driver === provider.driver &&
+        account.workspaceId === provider.auth.workspaceId &&
+        account.email !== undefined &&
+        account.email.toLowerCase() === provider.auth.email?.toLowerCase(),
+    ),
+  );
+  const presentations: LimitPresentations = new Map([
+    [
+      RESOLUTION_ENVIRONMENT,
+      {
+        entry: { target: { label: "" } },
+        serverConfig: { providers: signedIn, usageLimitSources: routed },
+      },
+    ],
+  ]);
+  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+  const windows: ServerProviderUsageWindow[] = [];
+  for (const pool of pools) {
+    const poolWindowsList = displayLimitWindows(pool).map((window): ServerProviderUsageWindow => {
+      const pooled = window.members.length > 1;
+      const nextReset = window.resets.find(
+        (reset) => reset.at > now && (!pooled || reset.restoresPercent > 0),
+      );
+      const resetsAt = nextReset?.member.window.resetsAt;
+      const durationMins = window.members.find(
+        (member) => member.window.windowDurationMins !== undefined,
+      )?.window.windowDurationMins;
+      return {
+        id: window.id,
+        kind: window.kind,
+        label: window.label,
+        usedPercent: Math.max(0, Math.min(100, 100 - window.remainingPercent)),
+        ...(durationMins !== undefined ? { windowDurationMins: durationMins } : {}),
+        ...(resetsAt !== undefined ? { resetsAt } : {}),
+      };
+    });
+    windows.push(...filterUsageWindowsForModel(poolWindowsList, pool.driver, model));
+  }
+  return sortUsageWindowsByDuration(windows);
+}
+
+export function resolveProviderModelUsageWindows(input: {
+  readonly providerInstanceId: ProviderInstanceId | null;
+  readonly model: string | null;
+  readonly providers: readonly ServerProvider[];
+  readonly sources: UsageLimitSourceSnapshots;
+  readonly now: number;
+}): ServerProviderUsageWindow[] {
+  const { providerInstanceId, model, providers, sources, now } = input;
+  if (providerInstanceId === null) return [];
+
+  const httpWindows = sources.flatMap((source) =>
+    source.kind === "http"
+      ? (source.quotaAccounts ?? []).flatMap((account) =>
+          account.providerInstanceId === providerInstanceId ? account.windows : [],
+        )
+      : [],
+  );
+
+  const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
+  if (!provider) {
+    return sortUsageWindowsByDuration(httpWindows);
+  }
+
+  const report = collectProviderUsageLimits(provider.instanceId, providers, sources, now, model);
+  const own =
+    report?.accounts.find((entry) => entry.instanceId === provider.instanceId)?.limits ??
+    provider.usageLimits;
+
+  let primaryWindows: ServerProviderUsageWindow[] = [];
+  if (own && !own.needsUsageAccess && limitsNotice(own) === null) {
+    primaryWindows = filterUsageWindowsForModel(own.windows, provider.driver, model);
+  } else {
+    const hubs = instanceHubs(provider, sources);
+    if (hubs.length > 0) {
+      primaryWindows = resolveHubPoolWindows(provider.driver, model, providers, hubs, now);
+    }
+  }
+
+  const filteredHttpWindows = filterUsageWindowsForModel(httpWindows, provider.driver, model);
+  return sortUsageWindowsByDuration([...primaryWindows, ...filteredHttpWindows]);
 }
