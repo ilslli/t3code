@@ -68,46 +68,62 @@ function effectiveWindowDurationMins(
     : DEFAULT_WINDOW_DURATION_MINS[window.kind];
 }
 
-export function usageWindowMatchesModel(
-  window: Pick<ServerProviderUsageWindow, "id" | "modelIds" | "providerIds">,
-  driver: ServerProvider["driver"],
-  model: string | null | undefined,
+function cursorUsesAutoPool(model: string): boolean {
+  return /^(auto|default|grok|composer)/i.test(model);
+}
+
+function windowMatchesDeclaredModelScope(
+  window: Pick<ServerProviderUsageWindow, "modelIds" | "providerIds">,
+  model: string,
 ): boolean {
-  const normalizedModel = model?.trim();
-  if (!normalizedModel) return true;
-  if (window.modelIds !== undefined && !window.modelIds.includes(normalizedModel)) {
-    return false;
-  }
-  if (
-    window.providerIds !== undefined &&
-    !window.providerIds.includes(normalizedModel.split("/")[0] ?? "")
-  ) {
-    return false;
-  }
+  return (
+    (window.modelIds === undefined || window.modelIds.includes(model)) &&
+    (window.providerIds === undefined || window.providerIds.includes(model.split("/")[0] ?? ""))
+  );
+}
+
+function driverWindowMatchesModel(
+  windowId: string,
+  driver: ServerProvider["driver"],
+  model: string,
+): boolean {
   switch (driver) {
     case "antigravity":
-      return antigravityUsageWindowMatchesModel(window.id, normalizedModel);
+      return antigravityUsageWindowMatchesModel(windowId, model);
     case "claudeAgent":
-      if (window.id.startsWith(CLAUDE_SCOPED_WINDOW_PREFIX)) {
-        return normalizeModelScopeToken(normalizedModel).includes(
-          window.id.slice(CLAUDE_SCOPED_WINDOW_PREFIX.length),
+      if (windowId.startsWith(CLAUDE_SCOPED_WINDOW_PREFIX)) {
+        return normalizeModelScopeToken(model).includes(
+          windowId.slice(CLAUDE_SCOPED_WINDOW_PREFIX.length),
         );
       }
       return true;
     case "cursor": {
-      const usesAuto = /^(auto|default|grok|composer)/i.test(normalizedModel);
-      if (window.id === "autoPercentUsed") return usesAuto;
-      if (window.id === "apiPercentUsed") return !usesAuto;
+      const usesAuto = cursorUsesAutoPool(model);
+      if (windowId === "autoPercentUsed") return usesAuto;
+      if (windowId === "apiPercentUsed") return !usesAuto;
       return true;
     }
     case "opencode":
-      return !window.id.startsWith("go_") || normalizedModel.startsWith("opencode-go/");
+      return !windowId.startsWith("go_") || model.startsWith("opencode-go/");
     default:
       return true;
   }
 }
 
-export function sortUsageWindowsByDuration<
+function usageWindowMatchesModel(
+  window: Pick<ServerProviderUsageWindow, "id" | "modelIds" | "providerIds">,
+  driver: ServerProvider["driver"],
+  model: string | null | undefined,
+): boolean {
+  const normalizedModel = model?.trim();
+  return (
+    !normalizedModel ||
+    (windowMatchesDeclaredModelScope(window, normalizedModel) &&
+      driverWindowMatchesModel(window.id, driver, normalizedModel))
+  );
+}
+
+function sortUsageWindowsByDuration<
   T extends Pick<ServerProviderUsageWindow, "kind" | "windowDurationMins">,
 >(windows: readonly T[]): T[] {
   return [...windows].sort(
@@ -136,41 +152,37 @@ export function exhaustedUsageWindow(
   now: number,
   model?: string,
 ) {
+  const driver = provider?.driver;
   const windows = provider?.usageLimits?.windows ?? [];
+  const normalizedModel = model?.trim();
   const exhausted = windows.filter(
     (window) =>
       (window.usedPercent ?? 0) >= 100 &&
-      (model === undefined || window.modelIds === undefined || window.modelIds.includes(model)) &&
-      (model === undefined ||
-        window.providerIds === undefined ||
-        window.providerIds.includes(model.split("/")[0] ?? "")) &&
+      (!normalizedModel || windowMatchesDeclaredModelScope(window, normalizedModel)) &&
       (!window.resetsAt ||
         !Number.isFinite(Date.parse(window.resetsAt)) ||
         Date.parse(window.resetsAt) > now),
   );
-  if (model === undefined) return exhausted[0];
-  switch (provider?.driver) {
-    case "antigravity":
-      return exhausted.find((window) => antigravityUsageWindowMatchesModel(window.id, model));
-    case "cursor": {
-      const api = exhausted.find((window) => window.id === "apiPercentUsed");
-      const auto = exhausted.find((window) => window.id === "autoPercentUsed");
-      return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
+  if (!normalizedModel || driver === undefined) return exhausted[0];
+
+  if (driver === "cursor") {
+    const api = exhausted.find((window) => window.id === "apiPercentUsed");
+    if (api === undefined || driverWindowMatchesModel(api.id, driver, normalizedModel)) {
+      return api;
     }
-    case "codex": {
-      // Seat-based plans spend credits only past their plan windows, so the credit cap blocks only plans without them.
-      const hasPlanWindows = windows.some(
-        (window) => window.id === "primary" || window.id === "secondary",
-      );
-      return exhausted.find((window) => window.id !== "individual" || !hasPlanWindows);
-    }
-    case "opencode":
-      return exhausted.find(
-        (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
-      );
-    default:
-      return exhausted[0];
+    // Cursor's Auto pool spills into the API pool before the model is blocked.
+    return exhausted.some((window) => window.id === "autoPercentUsed") ? api : undefined;
   }
+
+  // Seat-based plans spend credits only past their plan windows.
+  const hasCodexPlanWindows =
+    driver === "codex" &&
+    windows.some((window) => window.id === "primary" || window.id === "secondary");
+  return exhausted.find(
+    (window) =>
+      (window.id !== "individual" || !hasCodexPlanWindows) &&
+      driverWindowMatchesModel(window.id, driver, normalizedModel),
+  );
 }
 
 export function resolveNewThreadModelSelection(input: {

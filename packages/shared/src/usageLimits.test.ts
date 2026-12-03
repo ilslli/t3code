@@ -65,6 +65,35 @@ function provider(overrides: Partial<ServerProvider>): ServerProvider {
   };
 }
 
+it.each(["Auto", "Composer-2.5"])("uses Cursor's Auto pool for %s", (model) => {
+  const driver = ProviderDriverKind.make("cursor");
+  const auto = { ...window, id: "autoPercentUsed", usedPercent: 100 };
+  const api = { ...window, id: "apiPercentUsed", usedPercent: 100 };
+  const cursor = (...windows: Array<typeof api>) =>
+    provider({ driver, usageLimits: { checkedAt: window.resetsAt, windows } });
+
+  expect(filterUsageWindowsForModel([auto, api], driver, model)).toEqual([auto]);
+  expect(exhaustedUsageWindow(cursor(api), now, model)).toBeUndefined();
+  expect(exhaustedUsageWindow(cursor(auto), now, model)).toBeUndefined();
+  expect(exhaustedUsageWindow(cursor(auto, api), now, model)).toEqual(api);
+});
+
+it.each(["primary", "secondary"])(
+  "ignores Codex's exhausted individual credits while a %s plan window has quota",
+  (id) => {
+    const individual = { ...window, id: "individual", usedPercent: 100 };
+    const plan = { ...window, id };
+    const codex = (windows: ReadonlyArray<typeof individual>) =>
+      provider({ usageLimits: { checkedAt: window.resetsAt, windows } });
+
+    expect(exhaustedUsageWindow(codex([individual, plan]), now, "gpt-5.5")).toBeUndefined();
+    const exhaustedPlan = { ...plan, usedPercent: 100 };
+    expect(exhaustedUsageWindow(codex([individual, exhaustedPlan]), now, "gpt-5.5")).toEqual(
+      exhaustedPlan,
+    );
+  },
+);
+
 describe("new thread model fallback", () => {
   const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
   const fallback = { instanceId: ProviderInstanceId.make("claude"), model: "claude-fable-5-1" };

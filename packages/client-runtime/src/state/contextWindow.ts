@@ -77,7 +77,9 @@ export type ContextWindowSnapshot = NullableContextWindowUsage & {
 export type ProviderTurnCacheUsageInput = Pick<
   OrchestrationV2ProviderTurn,
   "providerThreadId" | "promptDropped" | "tokenUsage" | "turnTokenUsage"
->;
+> & {
+  readonly status?: OrchestrationV2ProviderTurn["status"] | undefined;
+};
 
 export interface ProviderThreadCacheStats {
   readonly totalInputTokens: number;
@@ -146,6 +148,58 @@ export interface ProviderThreadSessionMetrics {
   readonly cost: { readonly amount: number; readonly currency: string } | null;
 }
 
+function isEligibleSessionTurn(
+  turn: ProviderTurnCacheUsageInput,
+  providerThread: Pick<OrchestrationV2ProviderThread, "id"> | null | undefined,
+): boolean {
+  return (
+    providerThread !== null &&
+    (providerThread === undefined || turn.providerThreadId === providerThread.id) &&
+    isDeliveredProviderTurn(turn) &&
+    turn.turnTokenUsage?.localCommand !== true
+  );
+}
+
+function provisionalSessionTurnUsage(turn: ProviderTurnCacheUsageInput) {
+  return turn.turnTokenUsage === undefined && turn.status === "running"
+    ? turn.tokenUsage
+    : undefined;
+}
+
+const EMPTY_CACHE_TOTALS = {
+  totalInputTokens: 0,
+  totalCachedInputTokens: 0,
+  hasReportedCache: false,
+};
+
+function accumulateCacheUsage(
+  totals: typeof EMPTY_CACHE_TOTALS,
+  inputTokens: number | null,
+  cachedInputTokens: number | undefined,
+): void {
+  if (inputTokens === null || inputTokens <= 0) return;
+
+  totals.totalInputTokens += inputTokens;
+  const rawCached = asFiniteNumber(cachedInputTokens);
+  if (rawCached !== null) {
+    totals.hasReportedCache = true;
+    totals.totalCachedInputTokens += Math.min(inputTokens, Math.max(0, rawCached));
+  }
+}
+
+function summarizeCacheUsage({
+  totalInputTokens,
+  totalCachedInputTokens,
+  hasReportedCache,
+}: typeof EMPTY_CACHE_TOTALS): ProviderThreadCacheStats {
+  return {
+    totalInputTokens,
+    totalCachedInputTokens,
+    averageCacheHitRate:
+      totalInputTokens > 0 && hasReportedCache ? totalCachedInputTokens / totalInputTokens : null,
+  };
+}
+
 /**
  * Summarizes session-wide context, cache, token, activity, timing, and effective output-speed
  * metrics for the active provider thread, excluding dropped prompts and local-command turns.
@@ -154,7 +208,7 @@ export function deriveActiveProviderThreadSessionMetrics(
   input: ProviderThreadSessionMetricsInput,
 ): ProviderThreadSessionMetrics {
   const { turns, turnItems, providerThread, contextWindow, nowMs } = input;
-  const cacheStats = deriveActiveProviderThreadCacheStats(turns, providerThread);
+  const cacheTotals = { ...EMPTY_CACHE_TOTALS };
 
   const eligibleTurns: Array<ProviderTurnSessionMetricInput> = [];
   const eligibleTurnIds = new Set<OrchestrationV2ProviderTurn["id"]>();
@@ -182,14 +236,7 @@ export function deriveActiveProviderThreadSessionMetrics(
   };
 
   for (const turn of turns) {
-    const belongsToActiveThread =
-      providerThread == null || turn.providerThreadId === providerThread.id;
-    const isEligible =
-      belongsToActiveThread &&
-      isDeliveredProviderTurn(turn) &&
-      turn.turnTokenUsage?.localCommand !== true;
-
-    if (!isEligible) {
+    if (!isEligibleSessionTurn(turn, providerThread)) {
       excludedTurnIds.add(turn.id);
       continue;
     }
@@ -197,25 +244,31 @@ export function deriveActiveProviderThreadSessionMetrics(
     eligibleTurns.push(turn);
     eligibleTurnIds.add(turn.id);
 
-    const turnInput =
-      asFiniteNumber(turn.turnTokenUsage?.inputTokens) ??
-      asFiniteNumber(turn.tokenUsage?.inputTokens);
+    const provisionalUsage = provisionalSessionTurnUsage(turn);
+    const turnInput = asFiniteNumber(
+      turn.turnTokenUsage?.inputTokens ?? provisionalUsage?.inputTokens,
+    );
     if (turnInput !== null && turnInput >= 0) {
       hasInput = true;
       totalInputTokens += turnInput;
     }
+    accumulateCacheUsage(
+      cacheTotals,
+      turnInput,
+      turn.turnTokenUsage?.cachedInputTokens ?? provisionalUsage?.cachedInputTokens,
+    );
 
-    const turnOutput =
-      asFiniteNumber(turn.turnTokenUsage?.outputTokens) ??
-      asFiniteNumber(turn.tokenUsage?.outputTokens);
+    const turnOutput = asFiniteNumber(
+      turn.turnTokenUsage?.outputTokens ?? provisionalUsage?.outputTokens,
+    );
     if (turnOutput !== null && turnOutput >= 0) {
       hasOutput = true;
       totalOutputTokens += turnOutput;
     }
 
-    const turnReasoning =
-      asFiniteNumber(turn.turnTokenUsage?.reasoningTokens) ??
-      asFiniteNumber(turn.tokenUsage?.reasoningOutputTokens);
+    const turnReasoning = asFiniteNumber(
+      turn.turnTokenUsage?.reasoningTokens ?? provisionalUsage?.reasoningOutputTokens,
+    );
     if (turnReasoning !== null && turnReasoning >= 0) {
       hasReasoning = true;
       totalReasoningTokens += turnReasoning;
@@ -260,12 +313,13 @@ export function deriveActiveProviderThreadSessionMetrics(
     if (item.type === "command_execution" && item.input === WORKSPACE_PREPARATION_INPUT) {
       continue;
     }
-    if (
-      providerThread != null &&
-      item.providerThreadId != null &&
-      item.providerThreadId !== providerThread.id
-    ) {
-      continue;
+    if (providerThread === null) continue;
+    if (providerThread !== undefined) {
+      if (item.providerThreadId != null) {
+        if (item.providerThreadId !== providerThread.id) continue;
+      } else if (item.providerTurnId == null || !eligibleTurnIds.has(item.providerTurnId)) {
+        continue;
+      }
     }
     if (item.providerTurnId != null && excludedTurnIds.has(item.providerTurnId)) {
       continue;
@@ -273,14 +327,6 @@ export function deriveActiveProviderThreadSessionMetrics(
 
     if (item.type === "compaction") {
       if (item.status === "completed") compactionCount += 1;
-      continue;
-    }
-
-    if (
-      providerThread != null &&
-      item.providerThreadId == null &&
-      (item.providerTurnId == null || !eligibleTurnIds.has(item.providerTurnId))
-    ) {
       continue;
     }
 
@@ -325,10 +371,9 @@ export function deriveActiveProviderThreadSessionMetrics(
   let speedEffectiveMs = 0;
 
   for (const turn of eligibleTurns) {
+    if (turn.status !== "completed") continue;
     const turnStartMs = toEpochMs(turn.startedAt);
-    const turnEndMs =
-      toEpochMs(turn.completedAt) ??
-      (turn.status === "running" ? (nowMs ?? toEpochMs(turn.tokenUsage?.updatedAt)) : null);
+    const turnEndMs = toEpochMs(turn.completedAt);
     if (turnStartMs === null || turnEndMs === null || turnEndMs <= turnStartMs) {
       continue;
     }
@@ -359,9 +404,7 @@ export function deriveActiveProviderThreadSessionMetrics(
     const turnEffectiveMs = Math.max(0, turnDurationMs - mergedToolMs);
     effectiveGenerationMs += turnEffectiveMs;
 
-    const turnOutput =
-      asFiniteNumber(turn.turnTokenUsage?.outputTokens) ??
-      asFiniteNumber(turn.tokenUsage?.outputTokens);
+    const turnOutput = asFiniteNumber(turn.turnTokenUsage?.outputTokens);
     if (turnOutput !== null && turnOutput >= 0) {
       speedOutputTokens += turnOutput;
       speedEffectiveMs += turnEffectiveMs;
@@ -412,6 +455,7 @@ export function deriveActiveProviderThreadSessionMetrics(
     : fallbackDurationMs !== null && fallbackDurationMs > 0
       ? fallbackDurationMs
       : null;
+  const cacheStats = summarizeCacheUsage(cacheTotals);
 
   return {
     usedTokens: contextWindow?.usedTokens ?? asFiniteNumber(fallbackUsage?.usedTokens),
@@ -459,47 +503,25 @@ export function deriveActiveProviderThreadSessionMetrics(
 
 /**
  * Input-weighted average cache hit rate across the active provider thread's delivered model turns.
- * Prefers finalized `turnTokenUsage` over live `tokenUsage`, and returns `null` when no turn has
- * reported `cachedInputTokens` or total input is zero.
+ * Uses live `tokenUsage` for running turns without `turnTokenUsage`. The hit rate is `null` when
+ * no turn with positive input reports `cachedInputTokens`.
  */
 export function deriveActiveProviderThreadCacheStats(
   turns: ReadonlyArray<ProviderTurnCacheUsageInput>,
   providerThread?: Pick<OrchestrationV2ProviderThread, "id"> | null,
 ): ProviderThreadCacheStats {
-  let totalInputTokens = 0;
-  let totalCachedInputTokens = 0;
-  let hasReportedCache = false;
-
+  const cacheTotals = { ...EMPTY_CACHE_TOTALS };
   for (const turn of turns) {
-    if (providerThread != null && turn.providerThreadId !== providerThread.id) continue;
-    if (!isDeliveredProviderTurn(turn)) continue;
-    if (turn.turnTokenUsage?.localCommand === true) continue;
+    if (!isEligibleSessionTurn(turn, providerThread)) continue;
 
-    const turnInput = asFiniteNumber(turn.turnTokenUsage?.inputTokens);
-    const liveInput = asFiniteNumber(turn.tokenUsage?.inputTokens);
-    const useTurnUsage = turnInput !== null;
-    const inputTokens = useTurnUsage ? turnInput : liveInput;
-    if (inputTokens === null || inputTokens <= 0) continue;
-
-    const rawCached = useTurnUsage
-      ? asFiniteNumber(turn.turnTokenUsage?.cachedInputTokens)
-      : asFiniteNumber(turn.tokenUsage?.cachedInputTokens);
-
-    totalInputTokens += inputTokens;
-    if (rawCached !== null) {
-      hasReportedCache = true;
-      totalCachedInputTokens += Math.min(inputTokens, Math.max(0, rawCached));
-    }
+    const provisionalUsage = provisionalSessionTurnUsage(turn);
+    accumulateCacheUsage(
+      cacheTotals,
+      asFiniteNumber(turn.turnTokenUsage?.inputTokens ?? provisionalUsage?.inputTokens),
+      turn.turnTokenUsage?.cachedInputTokens ?? provisionalUsage?.cachedInputTokens,
+    );
   }
-
-  return {
-    totalInputTokens,
-    totalCachedInputTokens,
-    averageCacheHitRate:
-      totalInputTokens > 0 && hasReportedCache
-        ? Math.min(1, Math.max(0, totalCachedInputTokens / totalInputTokens))
-        : null,
-  };
+  return summarizeCacheUsage(cacheTotals);
 }
 
 /**

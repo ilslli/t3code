@@ -324,6 +324,7 @@ describe("deriveActiveProviderThreadCacheStats", () => {
       },
       {
         providerThreadId: activeThreadId,
+        status: "running",
         tokenUsage: {
           usedTokens: 6_000,
           inputTokens: 5_500,
@@ -388,7 +389,7 @@ describe("deriveActiveProviderThreadCacheStats", () => {
       },
       {
         providerThreadId: activeThreadId,
-        // Still streaming: no turnTokenUsage yet, so live tokenUsage is included.
+        status: "running",
         tokenUsage: {
           usedTokens: 20_500,
           inputTokens: 20_000,
@@ -398,7 +399,19 @@ describe("deriveActiveProviderThreadCacheStats", () => {
       },
     ];
 
-    const stats = deriveActiveProviderThreadCacheStats(turns, activeThread);
+    const staleUsage = {
+      providerThreadId: activeThreadId,
+      tokenUsage: {
+        usedTokens: 5_000,
+        inputTokens: 5_000,
+        cachedInputTokens: 0,
+        updatedAt: returnedAt,
+      },
+    };
+    const stats = deriveActiveProviderThreadCacheStats(
+      [...turns, staleUsage, { ...staleUsage, status: "completed" }],
+      activeThread,
+    );
     expect(stats).toEqual({
       totalInputTokens: 30_000,
       totalCachedInputTokens: 24_000,
@@ -409,6 +422,7 @@ describe("deriveActiveProviderThreadCacheStats", () => {
   it("supports Antigravity turns where streaming tokenUsage omits cache fields until turnTokenUsage arrives", () => {
     const streamingTurn: ProviderTurnCacheUsageInput = {
       providerThreadId: activeThreadId,
+      status: "running",
       tokenUsage: {
         usedTokens: 14_323,
         maxTokens: 1_000_000,
@@ -423,6 +437,7 @@ describe("deriveActiveProviderThreadCacheStats", () => {
 
     const completedTurn: ProviderTurnCacheUsageInput = {
       ...streamingTurn,
+      status: "completed",
       turnTokenUsage: {
         usageScope: "main_agent",
         usageStatus: "complete",
@@ -498,6 +513,16 @@ describe("deriveActiveProviderThreadCacheStats", () => {
       totalInputTokens: 10_000,
       totalCachedInputTokens: 7_500,
       averageCacheHitRate: 0.75,
+    });
+    expect(deriveActiveProviderThreadCacheStats(turns, null)).toEqual({
+      totalInputTokens: 0,
+      totalCachedInputTokens: 0,
+      averageCacheHitRate: null,
+    });
+    expect(deriveActiveProviderThreadCacheStats(turns)).toEqual({
+      totalInputTokens: 60_000,
+      totalCachedInputTokens: 57_500,
+      averageCacheHitRate: 57_500 / 60_000,
     });
   });
 
@@ -722,6 +747,14 @@ describe("deriveActiveProviderThreadSessionMetrics", () => {
         completedAt: ts("2026-12-03T04:59:31.000Z"),
         updatedAt: ts("2026-12-03T04:59:31.000Z"),
       },
+      {
+        type: "compaction",
+        status: "completed",
+        providerThreadId: null,
+        providerTurnId: null,
+        startedAt: null,
+        completedAt: null,
+      },
       // Active thread compactions: 1 completed, 1 running (not counted).
       {
         type: "compaction",
@@ -754,7 +787,7 @@ describe("deriveActiveProviderThreadSessionMetrics", () => {
       {
         type: "web_search",
         status: "completed",
-        providerThreadId: activeThreadId,
+        providerThreadId: null,
         providerTurnId: turn1Id,
         startedAt: ts("2026-12-03T05:00:05.000Z"),
         completedAt: ts("2026-12-03T05:00:06.000Z"),
@@ -835,6 +868,25 @@ describe("deriveActiveProviderThreadSessionMetrics", () => {
       models: ["claude-sonnet-4-6", "claude-opus-4-6"],
       cost: { amount: 0.42, currency: "USD" },
     });
+
+    expect(
+      deriveActiveProviderThreadSessionMetrics({ turns, turnItems, providerThread: null }),
+    ).toMatchObject({
+      turnCount: 0,
+      compactionCount: 0,
+      stepCount: 0,
+      totalCacheInputTokens: 0,
+      totalCachedInputTokens: 0,
+      averageCacheHitRate: null,
+    });
+    expect(
+      deriveActiveProviderThreadSessionMetrics({
+        turns,
+        turnItems,
+        providerThread: null,
+        contextWindow: sampleContextWindow({ toolUses: 3 }),
+      }).stepCount,
+    ).toBe(3);
   });
 
   it("merges overlapping and out-of-bounds tool/command intervals before computing output tok/s", () => {
@@ -1027,6 +1079,45 @@ describe("deriveActiveProviderThreadSessionMetrics", () => {
     expect(metrics.outputTokensPerSecond).toBeCloseTo(50, 6);
   });
 
+  it.each(["completed", "failed", "interrupted"] as const)(
+    "excludes provisional token counts when a turn is %s without finalized usage",
+    (status) => {
+      const metrics = deriveActiveProviderThreadSessionMetrics({
+        turns: [
+          {
+            id: turn1Id,
+            providerThreadId: activeThreadId,
+            status,
+            startedAt: ts("2026-12-03T05:00:00.000Z"),
+            completedAt: ts("2026-12-03T05:00:05.000Z"),
+            tokenUsage: {
+              usedTokens: 2_000,
+              inputTokens: 2_000,
+              cachedInputTokens: 1_500,
+              outputTokens: 250,
+              reasoningOutputTokens: 100,
+              updatedAt: "2026-12-03T05:00:05.000Z",
+            },
+          },
+        ],
+        turnItems: [],
+      });
+
+      expect(metrics).toMatchObject({
+        turnCount: 1,
+        averageCacheHitRate: null,
+        totalCachedInputTokens: 0,
+        totalCacheInputTokens: 0,
+        totalInputTokens: null,
+        totalOutputTokens: null,
+        totalReasoningTokens: null,
+        totalDurationMs: status === "completed" ? 5_000 : null,
+        effectiveGenerationMs: status === "completed" ? 5_000 : null,
+        outputTokensPerSecond: null,
+      });
+    },
+  );
+
   it("degrades cleanly when optional fields are missing and supports promptCacheTtlMs and contextUsage fallbacks", () => {
     const minimal = deriveActiveProviderThreadSessionMetrics({
       turns: [],
@@ -1099,7 +1190,9 @@ describe("deriveActiveProviderThreadSessionMetrics", () => {
     });
 
     expect(ttlFallback.promptCacheExpiresAt).toBe("2026-12-03T05:05:00.000Z");
-    expect(ttlFallback.totalDurationMs).toBe(6_000);
-    expect(ttlFallback.outputTokensPerSecond).toBeCloseTo(50, 6);
+    expect(ttlFallback.totalOutputTokens).toBe(300);
+    expect(ttlFallback.totalDurationMs).toBeNull();
+    expect(ttlFallback.effectiveGenerationMs).toBeNull();
+    expect(ttlFallback.outputTokensPerSecond).toBeNull();
   });
 });
