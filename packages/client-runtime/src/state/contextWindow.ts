@@ -204,6 +204,27 @@ function summarizeCacheUsage({
  * Summarizes session-wide context, cache, token, activity, timing, and effective output-speed
  * metrics for the active provider thread, excluding dropped prompts and local-command turns.
  */
+function resolveTurnPromptCacheExpiresAt(turn: ProviderTurnSessionMetricInput): string | null {
+  const usage = turn.tokenUsage;
+  if (usage === undefined) return null;
+  if (usage.promptCacheExpiresAt !== undefined) {
+    return Number.isFinite(Date.parse(usage.promptCacheExpiresAt))
+      ? usage.promptCacheExpiresAt
+      : null;
+  }
+  if (
+    usage.promptCacheTtlMs !== undefined &&
+    Number.isFinite(usage.promptCacheTtlMs) &&
+    usage.promptCacheTtlMs > 0
+  ) {
+    const baseMs = toEpochMs(turn.startedAt) ?? toEpochMs(usage.updatedAt);
+    if (baseMs !== null) {
+      return DateTime.formatIso(DateTime.makeUnsafe(baseMs + usage.promptCacheTtlMs));
+    }
+  }
+  return null;
+}
+
 export function deriveActiveProviderThreadSessionMetrics(
   input: ProviderThreadSessionMetricsInput,
 ): ProviderThreadSessionMetrics {
@@ -225,6 +246,8 @@ export function deriveActiveProviderThreadSessionMetrics(
 
   let latestLiveTurn: ProviderTurnSessionMetricInput | null = null;
   let latestLiveUpdatedAtMs = Number.NEGATIVE_INFINITY;
+  let promptCacheExpiresAt: string | null = null;
+  let latestCacheExpiryUpdatedAtMs = Number.NEGATIVE_INFINITY;
   const models: Array<string> = [];
   const seenModels = new Set<string>();
 
@@ -288,6 +311,18 @@ export function deriveActiveProviderThreadSessionMetrics(
       ) {
         latestLiveTurn = turn;
         latestLiveUpdatedAtMs = Number.isFinite(updatedAtMs) ? updatedAtMs : latestLiveUpdatedAtMs;
+      }
+    }
+
+    const turnCacheExpiry = resolveTurnPromptCacheExpiresAt(turn);
+    if (turnCacheExpiry !== null) {
+      const updatedAtMs = toEpochMs(turn.tokenUsage?.updatedAt) ?? toEpochMs(turn.startedAt);
+      if (
+        promptCacheExpiresAt === null ||
+        (updatedAtMs !== null && updatedAtMs >= latestCacheExpiryUpdatedAtMs)
+      ) {
+        promptCacheExpiresAt = turnCacheExpiry;
+        latestCacheExpiryUpdatedAtMs = updatedAtMs ?? latestCacheExpiryUpdatedAtMs;
       }
     }
 
@@ -412,24 +447,6 @@ export function deriveActiveProviderThreadSessionMetrics(
   }
 
   const latestLiveUsage = latestLiveTurn?.tokenUsage;
-  let promptCacheExpiresAt: string | null = null;
-  if (latestLiveUsage?.promptCacheExpiresAt !== undefined) {
-    if (Number.isFinite(Date.parse(latestLiveUsage.promptCacheExpiresAt))) {
-      promptCacheExpiresAt = latestLiveUsage.promptCacheExpiresAt;
-    }
-  } else if (
-    latestLiveUsage?.promptCacheTtlMs !== undefined &&
-    Number.isFinite(latestLiveUsage.promptCacheTtlMs) &&
-    latestLiveUsage.promptCacheTtlMs > 0
-  ) {
-    const baseMs = toEpochMs(latestLiveTurn?.startedAt) ?? toEpochMs(latestLiveUsage.updatedAt);
-    if (baseMs !== null) {
-      promptCacheExpiresAt = DateTime.formatIso(
-        DateTime.makeUnsafe(baseMs + latestLiveUsage.promptCacheTtlMs),
-      );
-    }
-  }
-
   const fallbackUsage = providerThread?.contextUsage;
   const rawCost = contextWindow?.cost ?? fallbackUsage?.cost ?? null;
   const cost =

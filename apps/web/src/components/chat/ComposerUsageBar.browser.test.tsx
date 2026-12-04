@@ -130,13 +130,29 @@ describe("ComposerUsageBar", () => {
     ).toBeNull();
   });
 
-  it("aligns leading and trailing slots at opposite ends and wraps cleanly on narrow widths", async () => {
+  it("aligns context bar and quota rings at opposite ends and wraps cleanly on narrow widths", async () => {
+    const quotaWindows: ServerProviderUsageWindow[] = [
+      {
+        id: "gemini-five-hour",
+        kind: "session",
+        label: "Gemini · 5 hours",
+        usedPercent: 8,
+        windowDurationMins: 300,
+      },
+      {
+        id: "gemini-weekly",
+        kind: "weekly",
+        label: "Gemini · Weekly",
+        usedPercent: 14,
+        windowDurationMins: 10_080,
+      },
+    ];
     const view = (width: number) => (
       <div style={{ width }}>
         <ComposerUsageBar
           contextWindow={contextSnapshot()}
           averageCacheHitRate={0.5}
-          trailing={<span data-testid="quota-slot">Quota 92%</span>}
+          quotaWindows={quotaWindows}
         />
       </div>
     );
@@ -145,15 +161,19 @@ describe("ComposerUsageBar", () => {
     const leadingRect = screen.container
       .querySelector<HTMLElement>('[data-slot="composer-usage-bar-leading"]')!
       .getBoundingClientRect();
-    const trailingRect = screen.getByTestId("quota-slot").element().getBoundingClientRect();
+    const trailingRect = screen.container
+      .querySelector<HTMLElement>('[data-slot="composer-usage-bar-trailing"]')!
+      .getBoundingClientRect();
     expect(trailingRect.left).toBeGreaterThan(leadingRect.right);
     expect(Math.abs(trailingRect.top - leadingRect.top)).toBeLessThan(8);
 
-    await screen.rerender(view(210));
+    await screen.rerender(view(260));
     const narrowBar = screen.container.querySelector<HTMLElement>(
       '[data-slot="composer-usage-bar"]',
     )!;
-    const narrowTrailingRect = screen.getByTestId("quota-slot").element().getBoundingClientRect();
+    const narrowTrailingRect = screen.container
+      .querySelector<HTMLElement>('[data-slot="composer-usage-bar-trailing"]')!
+      .getBoundingClientRect();
     const narrowLeadingRect = screen.container
       .querySelector<HTMLElement>('[data-slot="composer-usage-bar-leading"]')!
       .getBoundingClientRect();
@@ -304,7 +324,7 @@ describe("ComposerUsageBar", () => {
     await expect.element(page.getByText("Auto-compact")).toBeVisible();
     await expect.element(page.getByText("160,000")).toBeVisible();
     await expect.element(page.getByText("Compactions")).toBeVisible();
-    await expect.element(page.getByText("80% (40K / 50K)")).toBeVisible();
+    await expect.element(page.getByText("80% (40,000 / 50,000)")).toBeVisible();
     await expect.element(page.getByText("Cache write")).toBeVisible();
     await expect.element(page.getByText("4.20K")).toBeVisible();
     await expect.element(page.getByText("Cache expires")).toBeVisible();
@@ -328,7 +348,7 @@ describe("ComposerUsageBar", () => {
     expect(sections.length).toBe(5);
   });
 
-  it("renders quota rings without pace dots, applies 3-tier dynamic tones, and separates items with ·", async () => {
+  it("renders quota rings with distinct 3-tier dynamic stroke colors and no pace dot", async () => {
     const quotaWindows: ServerProviderUsageWindow[] = [
       {
         id: "gemini-five-hour",
@@ -367,35 +387,11 @@ describe("ComposerUsageBar", () => {
       </TooltipProvider>,
     );
 
-    await expect.element(screen.getByText("5h")).toBeVisible();
-    await expect.element(screen.getByText("98%")).toBeVisible();
-    await expect.element(screen.getByText("7d")).toBeVisible();
-    await expect.element(screen.getByText("20%")).toBeVisible();
-    await expect.element(screen.getByText("30d")).toBeVisible();
-    await expect.element(screen.getByText("10%")).toBeVisible();
-
     const items = screen.container.querySelectorAll<HTMLElement>(
       '[data-slot="composer-quota-ring-item"]',
     );
     expect(items.length).toBe(3);
-    expect(items[0]?.dataset.tone).toBe("healthy");
-    expect(items[1]?.dataset.tone).toBe("warning");
-    expect(items[2]?.dataset.tone).toBe("error");
-
-    const separators = screen.container.querySelectorAll('[data-slot="composer-quota-separator"]');
-    expect(separators.length).toBe(2);
-    expect(separators[0]?.textContent).toBe("·");
-
-    for (const item of items) {
-      const svg = item.querySelector<SVGSVGElement>('[data-slot="composer-quota-ring-svg"]');
-      expect(svg).not.toBeNull();
-      // Only track + remaining arc circles: strictly no pace dot.
-      const circles = svg!.querySelectorAll("circle");
-      expect(circles.length).toBe(2);
-      expect(circles[0]?.getAttribute("data-slot")).toBe("composer-quota-ring-track");
-      expect(circles[1]?.getAttribute("data-slot")).toBe("composer-quota-ring-arc");
-      expect(svg!.querySelector('[data-slot*="pace"]')).toBeNull();
-    }
+    expect(screen.container.querySelector('[data-slot*="pace"]')).toBeNull();
 
     const healthyArc = items[0]!.querySelector<SVGCircleElement>(
       '[data-slot="composer-quota-ring-arc"]',

@@ -1264,6 +1264,16 @@ function resolveHubPoolWindows(
       const durationMins = window.members.find(
         (member) => member.window.windowDurationMins !== undefined,
       )?.window.windowDurationMins;
+      const modelIds =
+        window.members.length > 0 &&
+        window.members.every((member) => member.window.modelIds !== undefined)
+          ? [...new Set(window.members.flatMap((member) => member.window.modelIds ?? []))]
+          : undefined;
+      const providerIds =
+        window.members.length > 0 &&
+        window.members.every((member) => member.window.providerIds !== undefined)
+          ? [...new Set(window.members.flatMap((member) => member.window.providerIds ?? []))]
+          : undefined;
       return {
         id: window.id,
         kind: window.kind,
@@ -1271,6 +1281,8 @@ function resolveHubPoolWindows(
         usedPercent: Math.max(0, Math.min(100, 100 - window.remainingPercent)),
         ...(durationMins !== undefined ? { windowDurationMins: durationMins } : {}),
         ...(resetsAt !== undefined ? { resetsAt } : {}),
+        ...(modelIds !== undefined ? { modelIds } : {}),
+        ...(providerIds !== undefined ? { providerIds } : {}),
       };
     });
     windows.push(...filterUsageWindowsForModel(poolWindowsList, pool.driver, model));

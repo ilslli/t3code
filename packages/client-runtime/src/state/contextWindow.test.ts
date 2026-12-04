@@ -1195,4 +1195,42 @@ describe("deriveActiveProviderThreadSessionMetrics", () => {
     expect(ttlFallback.effectiveGenerationMs).toBeNull();
     expect(ttlFallback.outputTokensPerSecond).toBeNull();
   });
+
+  it("retains the latest valid promptCacheExpiresAt when a newer turn reports usage without cache expiry", () => {
+    const metrics = deriveActiveProviderThreadSessionMetrics({
+      turns: [
+        {
+          id: turn1Id,
+          providerThreadId: activeThreadId,
+          status: "completed",
+          startedAt: ts("2026-12-03T05:00:00.000Z"),
+          completedAt: ts("2026-12-03T05:00:10.000Z"),
+          tokenUsage: {
+            usedTokens: 20_000,
+            promptCacheExpiresAt: "2026-12-03T05:05:00.000Z",
+            updatedAt: "2026-12-03T05:00:10.000Z",
+          },
+        },
+        {
+          id: turn2Id,
+          providerThreadId: activeThreadId,
+          status: "completed",
+          startedAt: ts("2026-12-03T05:01:00.000Z"),
+          completedAt: ts("2026-12-03T05:01:05.000Z"),
+          tokenUsage: {
+            usedTokens: 24_000,
+            updatedAt: "2026-12-03T05:01:05.000Z",
+          },
+        },
+      ],
+      turnItems: [],
+      providerThread: {
+        id: activeThreadId,
+        contextUsage: null,
+        updatedAt: ts("2026-12-03T05:01:05.000Z"),
+      },
+    });
+
+    expect(metrics.promptCacheExpiresAt).toBe("2026-12-03T05:05:00.000Z");
+  });
 });

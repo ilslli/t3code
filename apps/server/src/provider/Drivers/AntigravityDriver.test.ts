@@ -449,6 +449,25 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
+  it.effect(
+    "skips usage probing for an unsigned-in oauth-business instance even with GCP config set",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          config: {
+            authMethod: "oauth-business",
+            gcpProject: "demo-project",
+            gcpLocation: "us-central1",
+          },
+          usageExitCode: 1,
+        });
+        yield* h.instance.snapshot.refresh;
+        yield* h.instance.snapshot.refreshUsage ?? Effect.void;
+        expect(h.launches.filter((launch) => launch.args[0] === "--print")).toEqual([]);
+        expect((yield* h.instance.snapshot.getSnapshot).usageLimits).toBeUndefined();
+      }),
+  );
+
   it.effect("starts a PATH agy from the version and commands in the saved provider status", () =>
     Effect.gen(function* () {
       const saved = (instanceId: ProviderInstanceId, type = "oauth-personal") =>

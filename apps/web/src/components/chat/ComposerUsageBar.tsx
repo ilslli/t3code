@@ -5,7 +5,7 @@ import type {
 import type { ServerProviderUsageWindow } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { useGT, useLocale, useMessages } from "gt-react";
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, useState } from "react";
 
 import { useNowSecond } from "../../hooks/useNowSecond";
 import { usePrimarySettings } from "../../hooks/useSettings";
@@ -14,11 +14,21 @@ import { Button } from "../ui/button";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
+  type ComposerQuotaTone,
   deriveComposerContextBarView,
   deriveComposerContextTooltipView,
   deriveComposerQuotaRingItems,
   deriveComposerQuotaTooltipView,
 } from "./ComposerUsageBar.logic";
+
+const QUOTA_TONE_CLASSES: Record<
+  ComposerQuotaTone,
+  { readonly stroke: string; readonly text: string }
+> = {
+  healthy: { stroke: "stroke-success", text: "text-success-foreground" },
+  warning: { stroke: "stroke-warning", text: "text-warning-foreground" },
+  error: { stroke: "stroke-error", text: "text-error-foreground" },
+};
 
 interface ComposerContextCacheBarProps {
   readonly contextWindow: ContextWindowSnapshot;
@@ -240,6 +250,7 @@ function ComposerQuotaRings({ windows, onRefresh, className }: ComposerQuotaRing
     >
       {items.map((item, index) => {
         const dashOffset = QUOTA_RING_CIRCUMFERENCE * (1 - item.remainingPercent / 100);
+        const toneClasses = QUOTA_TONE_CLASSES[item.tone];
         return (
           <Fragment key={item.key}>
             {index > 0 ? (
@@ -294,13 +305,7 @@ function ComposerQuotaRings({ windows, onRefresh, className }: ComposerQuotaRing
                       transform="rotate(-90 6 6)"
                       data-slot="composer-quota-ring-arc"
                       data-tone={item.tone}
-                      className={
-                        item.tone === "error"
-                          ? "stroke-error"
-                          : item.tone === "warning"
-                            ? "stroke-warning"
-                            : "stroke-success"
-                      }
+                      className={toneClasses.stroke}
                     />
                   ) : null}
                 </svg>
@@ -312,14 +317,7 @@ function ComposerQuotaRings({ windows, onRefresh, className }: ComposerQuotaRing
                 </span>
                 <span
                   data-slot="composer-quota-ring-percent"
-                  className={cn(
-                    "shrink-0 font-medium tabular-nums",
-                    item.tone === "error"
-                      ? "text-error-foreground"
-                      : item.tone === "warning"
-                        ? "text-warning-foreground"
-                        : "text-success-foreground",
-                  )}
+                  className={cn("shrink-0 font-medium tabular-nums", toneClasses.text)}
                 >
                   {`${item.remainingPercent}%`}
                 </span>
@@ -362,10 +360,6 @@ export interface ComposerUsageBarProps {
   readonly sessionMetrics?: ProviderThreadSessionMetrics | null | undefined;
   readonly quotaWindows?: ReadonlyArray<ServerProviderUsageWindow> | undefined;
   readonly onRefreshQuota?: (() => void | Promise<unknown>) | undefined;
-  /** Optional custom left slot (for example, wrapping `ComposerContextCacheBar` with a tooltip). */
-  readonly leading?: ReactNode;
-  /** Optional right-aligned content such as provider quota indicators. */
-  readonly trailing?: ReactNode;
   readonly className?: string;
 }
 
@@ -375,15 +369,11 @@ export function ComposerUsageBar({
   sessionMetrics,
   quotaWindows,
   onRefreshQuota,
-  leading,
-  trailing,
   className,
 }: ComposerUsageBarProps) {
   const effectiveCacheHitRate = averageCacheHitRate ?? sessionMetrics?.averageCacheHitRate ?? null;
   const leftContent =
-    leading !== undefined ? (
-      leading
-    ) : contextWindow !== null ? (
+    contextWindow !== null ? (
       <Tooltip>
         <TooltipTrigger
           render={
@@ -409,9 +399,7 @@ export function ComposerUsageBar({
     ) : null;
 
   const rightContent =
-    trailing !== undefined ? (
-      trailing
-    ) : quotaWindows && quotaWindows.length > 0 ? (
+    quotaWindows && quotaWindows.length > 0 ? (
       <ComposerQuotaRings windows={quotaWindows} onRefresh={onRefreshQuota} />
     ) : null;
 

@@ -58,6 +58,19 @@ export interface ComposerContextTooltipView {
   readonly sections: ReadonlyArray<ComposerContextTooltipSection>;
 }
 
+function deriveContextOccupancyPercent(
+  contextWindow: ContextWindowSnapshot,
+  usedTokens: number,
+  maxTokens: number | null,
+): number | null {
+  if (maxTokens === null) return null;
+  const raw =
+    contextWindow.usedPercentage !== null && Number.isFinite(contextWindow.usedPercentage)
+      ? contextWindow.usedPercentage
+      : (usedTokens / maxTokens) * 100;
+  return Math.max(0, Math.min(100, raw));
+}
+
 export function deriveComposerContextBarView(
   contextWindow: ContextWindowSnapshot,
   averageCacheHitRate: number | null,
@@ -73,18 +86,7 @@ export function deriveComposerContextBarView(
   const maxLabel = maxTokens !== null ? formatContextWindowTokens(maxTokens) : null;
   const tokenSummary = maxLabel !== null ? `${usedLabel}/${maxLabel}` : usedLabel;
 
-  const fillPercent =
-    maxTokens === null
-      ? null
-      : Math.max(
-          0,
-          Math.min(
-            100,
-            contextWindow.usedPercentage !== null && Number.isFinite(contextWindow.usedPercentage)
-              ? contextWindow.usedPercentage
-              : (usedTokens / maxTokens) * 100,
-          ),
-        );
+  const fillPercent = deriveContextOccupancyPercent(contextWindow, usedTokens, maxTokens);
   const usedPercent = fillPercent !== null ? Math.round(fillPercent) : null;
 
   const clampedCacheRate =
@@ -195,27 +197,21 @@ export function deriveComposerContextTooltipView(input: {
   const intlLocale = intlLocaleOf(locale);
   const { contextWindow, sessionMetrics } = input;
 
-  const usedTokens = Math.max(0, Math.round(contextWindow.usedTokens));
-  const maxTokens =
+  const rawUsedTokens = Math.max(0, contextWindow.usedTokens);
+  const usedTokens = Math.round(rawUsedTokens);
+  const rawMaxTokens =
     contextWindow.maxTokens != null &&
     Number.isFinite(contextWindow.maxTokens) &&
     contextWindow.maxTokens > 0
-      ? Math.round(contextWindow.maxTokens)
+      ? contextWindow.maxTokens
       : null;
-  const usedPercent =
-    maxTokens === null
-      ? null
-      : Math.round(
-          Math.max(
-            0,
-            Math.min(
-              100,
-              contextWindow.usedPercentage !== null && Number.isFinite(contextWindow.usedPercentage)
-                ? contextWindow.usedPercentage
-                : (usedTokens / maxTokens) * 100,
-            ),
-          ),
-        );
+  const maxTokens = rawMaxTokens !== null ? Math.round(rawMaxTokens) : null;
+  const occupancyPercent = deriveContextOccupancyPercent(
+    contextWindow,
+    rawUsedTokens,
+    rawMaxTokens,
+  );
+  const usedPercent = occupancyPercent !== null ? Math.round(occupancyPercent) : null;
 
   const sections: Array<ComposerContextTooltipSection> = [];
 
@@ -266,7 +262,7 @@ export function deriveComposerContextTooltipView(input: {
       label: resolve(msg("Cache hit")),
       value:
         totalCacheInput > 0
-          ? `${pct}% (${formatTokens(totalCached)} / ${formatTokens(totalCacheInput)})`
+          ? `${pct}% (${Math.round(totalCached).toLocaleString(intlLocale)} / ${Math.round(totalCacheInput).toLocaleString(intlLocale)})`
           : `${pct}%`,
     });
   }

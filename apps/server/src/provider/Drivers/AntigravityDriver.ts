@@ -792,8 +792,8 @@ export const AntigravityDriver: ProviderDriver<
           Effect.orElseSucceed(() => undefined),
         ),
         hasSavedSignIn:
-          auth.authMethod === "oauth-business" && authConfigIssue === null
-            ? Effect.succeed(true)
+          authConfigIssue !== null
+            ? Effect.succeed(false)
             : hasAntigravitySavedSignIn(profileDirectory).pipe(
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
                 Effect.provideService(Path.Path, path),

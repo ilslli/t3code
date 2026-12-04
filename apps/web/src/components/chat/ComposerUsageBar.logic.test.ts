@@ -183,7 +183,7 @@ describe("deriveComposerContextTooltipView", () => {
       {
         id: "cache",
         rows: [
-          { id: "cache-hit", label: "Cache hit", value: "80% (40K / 50K)" },
+          { id: "cache-hit", label: "Cache hit", value: "80% (40,000 / 50,000)" },
           { id: "cache-write", label: "Cache write", value: "4.20K" },
           { id: "cache-expires", label: "Cache expires", value: "4m 12s" },
         ],
@@ -282,7 +282,7 @@ describe("deriveComposerContextTooltipView", () => {
 
     const cacheSection = view.sections.find((section) => section.id === "cache");
     expect(cacheSection?.rows).toEqual([
-      { id: "cache-hit", label: "Cache hit", value: "0% (0 / 8K)" },
+      { id: "cache-hit", label: "Cache hit", value: "0% (0 / 8,000)" },
       { id: "cache-expires", label: "Cache expires", value: "Expired" },
     ]);
 
@@ -315,6 +315,24 @@ describe("deriveComposerContextTooltipView", () => {
       .find((section) => section.id === "activity")
       ?.rows.find((row) => row.id === "output-speed");
     expect(speedRow?.value).toBe("[loc:120 tok/s]");
+  });
+
+  it("matches bar occupancy percentage with tooltip occupancy for fractional token inputs", () => {
+    const fractional = snapshot({
+      usedTokens: 100.4,
+      maxTokens: 200.9,
+      usedPercentage: null,
+    });
+    const bar = deriveComposerContextBarView(fractional, null);
+    const tooltip = deriveComposerContextTooltipView({
+      contextWindow: fractional,
+      averageCacheHitRate: null,
+      nowMs: Date.parse("2026-12-03T05:01:00.000Z"),
+      locale: "en",
+    });
+    const contextRow = tooltip.sections[0]?.rows.find((row) => row.id === "context-usage");
+    expect(bar.usedPercent).toBe(50);
+    expect(contextRow?.value).toBe("100 / 201 (50%)");
   });
 });
 

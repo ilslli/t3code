@@ -2447,4 +2447,66 @@ describe("resolveProviderModelUsageWindows", () => {
       ).map((entry) => entry.id),
     ).toEqual(["budget_model"]);
   });
+
+  it("preserves modelIds restrictions on hub-routed pooled quota windows", () => {
+    const checkedAt = "2026-09-03T11:30:00.000Z";
+    const claudeId = ProviderInstanceId.make("claude-hub-scoped");
+    const routed = provider({
+      instanceId: claudeId,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      auth: {
+        status: "authenticated",
+        type: "customEndpoint",
+        endpoint: "http://127.0.0.1:8317",
+      },
+      usageLimits: { checkedAt, windows: [], unavailable: { reason: "unsupported" } },
+    });
+    const hubSource = {
+      id: UsageLimitSourceId.make("hub-scoped"),
+      kind: "cliproxy" as const,
+      label: "Hub",
+      origin: "http://127.0.0.1:8317",
+      checkedAt,
+      accounts: [
+        {
+          id: "acct-1.json",
+          driver: ProviderDriverKind.make("codex"),
+          models: ["model-alpha", "model-beta"],
+          usageLimits: {
+            checkedAt,
+            windows: [
+              {
+                id: "alpha_only",
+                kind: "session" as const,
+                label: "Alpha Only",
+                usedPercent: 35,
+                windowDurationMins: 300,
+                resetsAt: "2026-09-03T14:00:00.000Z",
+                modelIds: ["model-alpha"],
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    expect(
+      resolveProviderModelUsageWindows({
+        providerInstanceId: claudeId,
+        model: "model-alpha",
+        providers: [routed],
+        sources: [hubSource],
+        now,
+      }).map((entry) => ({ kind: entry.kind, label: entry.label, usedPercent: entry.usedPercent })),
+    ).toEqual([{ kind: "session", label: "Alpha Only", usedPercent: 35 }]);
+    expect(
+      resolveProviderModelUsageWindows({
+        providerInstanceId: claudeId,
+        model: "model-beta",
+        providers: [routed],
+        sources: [hubSource],
+        now,
+      }),
+    ).toEqual([]);
+  });
 });
