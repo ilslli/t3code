@@ -282,7 +282,6 @@ import {
   composerDraftHasUserContent,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
-  deriveEffectiveComposerModelState,
   type DraftThreadEnvMode,
   composerTargetKey,
   useComposerDraftModelState,
@@ -414,6 +413,7 @@ import {
   deriveLockedProvider,
   resolveFileAttachmentUrl,
   resolveComposerProviderSelection,
+  resolveComposerUsageSelection,
   resolveThreadMetadataUpdateForNextTurn,
   resolveSendEnvMode,
   startNewThreadForProject,
@@ -1589,35 +1589,40 @@ export default function ChatView(props: ChatViewProps) {
     activeProject?.id ?? null,
   );
   const activeThreadModelInstanceId = activeThread?.modelSelection.instanceId;
-  const { selectedProviderEntry, requestedDriverKind, requestedInstanceId } =
-    resolveComposerProviderSelection({
-      entries: providerInstanceEntries,
-      candidateInstanceIds: [
-        selectedProviderByThreadId,
-        activeRuntime?.providerInstanceId,
-        activeThreadModelInstanceId,
-        activeProjectDefaultModelSelection?.instanceId,
-      ],
-      lockedProvider,
-      lockedInstanceId: activeRuntime?.providerInstanceId ?? activeThreadModelInstanceId,
-    });
+  const { selectedProviderEntry, requestedDriverKind } = resolveComposerProviderSelection({
+    entries: providerInstanceEntries,
+    candidateInstanceIds: [
+      selectedProviderByThreadId,
+      activeRuntime?.providerInstanceId,
+      activeThreadModelInstanceId,
+      activeProjectDefaultModelSelection?.instanceId,
+    ],
+    lockedProvider,
+    lockedInstanceId: activeRuntime?.providerInstanceId ?? activeThreadModelInstanceId,
+  });
   const selectedProvider = selectedProviderEntry?.driverKind ?? requestedDriverKind;
   const activeProviderInstanceId = selectedProviderEntry?.instanceId ?? null;
   const activeProviderStatus = selectedProviderEntry?.snapshot ?? null;
-  const activeUsageModel =
-    activeProviderInstanceId !== null
-      ? deriveEffectiveComposerModelState({
-          draft: composerDraftModelState,
-          threadStarted: threadHasStarted(activeThread),
-          providers: providerStatuses,
-          selectedProvider,
-          selectedInstanceId: activeProviderInstanceId,
-          requestedInstanceId,
-          threadModelSelection: activeThread?.modelSelection,
-          projectModelSelection: activeProjectDefaultModelSelection,
-          settings,
-        }).selectedModel || null
-      : null;
+  const {
+    providerInstanceId: usageProviderInstanceId,
+    providerDriver: usageProviderDriver,
+    model: activeUsageModel,
+  } = resolveComposerUsageSelection({
+    entries: providerInstanceEntries,
+    candidateInstanceIds: [
+      activeRuntime?.providerInstanceId,
+      activeThreadModelInstanceId,
+      activeProjectDefaultModelSelection?.instanceId,
+    ],
+    lockedProvider: modelPickerLockedProvider,
+    lockedInstanceId: activeRuntime?.providerInstanceId ?? activeThreadModelInstanceId,
+    draft: composerDraftModelState,
+    threadStarted: threadHasStarted(activeThread),
+    providers: providerStatuses,
+    threadModelSelection: activeThread?.modelSelection,
+    projectModelSelection: activeProjectDefaultModelSelection,
+    settings,
+  });
   const conversationProviderStatus =
     providerStatuses.find((status) => status.instanceId === activeRuntime?.providerInstanceId) ??
     activeProviderStatus;
@@ -1672,11 +1677,11 @@ export default function ChatView(props: ChatViewProps) {
   });
   // Answering an approval or question on any client resumes quota spending, so include it in the key.
   const usageLimitsKey =
-    activeProviderInstanceId === null || (isServerThread && activeThread === undefined)
+    usageProviderInstanceId === null || (isServerThread && activeThread === undefined)
       ? null
       : [
           routeThreadKey,
-          activeProviderInstanceId,
+          usageProviderInstanceId,
           activeThread?.latestRun?.runId ?? "",
           activePendingApproval?.requestId ?? activePendingUserInput?.requestId ?? "",
         ].join(":");
@@ -1689,9 +1694,9 @@ export default function ChatView(props: ChatViewProps) {
     environmentId,
     threadKey: routeThreadKey,
     panelKey: usageLimitsKey,
-    providerInstanceId: activeProviderInstanceId,
+    providerInstanceId: usageProviderInstanceId,
     model: activeUsageModel,
-    providerDriver: activeProviderStatus?.driver ?? null,
+    providerDriver: usageProviderDriver,
     providers: providerStatuses,
     sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
   });
@@ -1773,7 +1778,7 @@ export default function ChatView(props: ChatViewProps) {
   });
   const activeAverageCacheHitRate = activeSessionMetrics.averageCacheHitRate;
   const activeQuotaWindows = resolveProviderModelUsageWindows({
-    providerInstanceId: activeProviderInstanceId,
+    providerInstanceId: usageProviderInstanceId,
     model: activeUsageModel,
     providers: providerStatuses,
     sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,

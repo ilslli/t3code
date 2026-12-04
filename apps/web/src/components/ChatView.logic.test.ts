@@ -1,3 +1,4 @@
+import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import { rewindToMessage } from "./chat/chatViewSend";
 import * as session from "../state/session";
 import {
@@ -67,6 +68,7 @@ import { makeThreadFixture, makeThreadProjectionFixture } from "../test-fixtures
 import {
   getAntigravitySendBlockReason,
   resolveComposerProviderSelection,
+  resolveComposerUsageSelection,
   resolveWorktreeSetupProgress,
   peekRememberedThreadTimeline,
   rememberReadyThreadTimeline,
@@ -795,6 +797,135 @@ describe("resolveComposerProviderSelection", () => {
     });
 
     expect(selection.selectedProviderEntry).toBeUndefined();
+  });
+
+  it("follows cross-provider and same-provider model picks on a started thread when handoff unlocks the picker", () => {
+    const codexId = ProviderInstanceId.make("codex");
+    const agId = ProviderInstanceId.make("antigravity");
+    const ag2Id = ProviderInstanceId.make("antigravity_2");
+    const codexEntry = entry("codex", codexId, {
+      models: [
+        { slug: "gpt-6.1-terra", name: "GPT 6.1 Terra", isCustom: false, capabilities: null },
+      ],
+    });
+    const agEntry = entry("antigravity", agId, {
+      models: [
+        { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+        { slug: "claude-opus-5-5", name: "Claude Opus 5.5", isCustom: false, capabilities: null },
+      ],
+    });
+    const ag2Entry = entry("antigravity", ag2Id, {
+      models: [
+        { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+      ],
+    });
+    const entries = [codexEntry, agEntry, ag2Entry];
+    const providers = entries.map((item) => item.snapshot);
+    const initialThreadSelection = { instanceId: codexId, model: "gpt-6.1-terra" };
+
+    // Switching from Codex (started thread) to Antigravity Gemini updates both provider and model.
+    expect(
+      resolveComposerUsageSelection({
+        entries,
+        candidateInstanceIds: [codexId, codexId, null],
+        lockedProvider: null,
+        lockedInstanceId: codexId,
+        draft: {
+          activeProvider: agId,
+          modelSelectionExplicit: true,
+          modelSelectionByProvider: {
+            [agId]: { instanceId: agId, model: "gemini-4-neon" },
+          },
+        },
+        threadStarted: true,
+        providers,
+        threadModelSelection: initialThreadSelection,
+        projectModelSelection: null,
+        settings: DEFAULT_UNIFIED_SETTINGS,
+      }),
+    ).toEqual({
+      providerInstanceId: agId,
+      providerDriver: ProviderDriverKind.make("antigravity"),
+      model: "gemini-4-neon",
+    });
+
+    // Switching to Antigravity Claude on the same started thread switches to Claude immediately.
+    expect(
+      resolveComposerUsageSelection({
+        entries,
+        candidateInstanceIds: [codexId, codexId, null],
+        lockedProvider: null,
+        lockedInstanceId: codexId,
+        draft: {
+          activeProvider: agId,
+          modelSelectionExplicit: true,
+          modelSelectionByProvider: {
+            [agId]: { instanceId: agId, model: "claude-opus-5-5" },
+          },
+        },
+        threadStarted: true,
+        providers,
+        threadModelSelection: initialThreadSelection,
+        projectModelSelection: null,
+        settings: DEFAULT_UNIFIED_SETTINGS,
+      }),
+    ).toEqual({
+      providerInstanceId: agId,
+      providerDriver: ProviderDriverKind.make("antigravity"),
+      model: "claude-opus-5-5",
+    });
+
+    // Switching across Antigravity instances also switches quota target when handoff unlocks the picker.
+    expect(
+      resolveComposerUsageSelection({
+        entries,
+        candidateInstanceIds: [agId, agId, null],
+        lockedProvider: null,
+        lockedInstanceId: agId,
+        draft: {
+          activeProvider: ag2Id,
+          modelSelectionExplicit: true,
+          modelSelectionByProvider: {
+            [ag2Id]: { instanceId: ag2Id, model: "gemini-4-neon" },
+          },
+        },
+        threadStarted: true,
+        providers,
+        threadModelSelection: { instanceId: agId, model: "gemini-4-neon" },
+        projectModelSelection: null,
+        settings: DEFAULT_UNIFIED_SETTINGS,
+      }),
+    ).toEqual({
+      providerInstanceId: ag2Id,
+      providerDriver: ProviderDriverKind.make("antigravity"),
+      model: "gemini-4-neon",
+    });
+
+    // When handoff is unavailable (lockedProvider non-null), stay on the locked thread provider.
+    expect(
+      resolveComposerUsageSelection({
+        entries,
+        candidateInstanceIds: [codexId, codexId, null],
+        lockedProvider: ProviderDriverKind.make("codex"),
+        lockedInstanceId: codexId,
+        draft: {
+          activeProvider: agId,
+          modelSelectionExplicit: true,
+          modelSelectionByProvider: {
+            [agId]: { instanceId: agId, model: "gemini-4-neon" },
+          },
+        },
+        threadStarted: true,
+        providers,
+        threadModelSelection: initialThreadSelection,
+        projectModelSelection: null,
+        settings: DEFAULT_UNIFIED_SETTINGS,
+      }),
+    ).toEqual({
+      providerInstanceId: codexId,
+      providerDriver: ProviderDriverKind.make("codex"),
+      model: "gpt-6.1-terra",
+    });
   });
 });
 
