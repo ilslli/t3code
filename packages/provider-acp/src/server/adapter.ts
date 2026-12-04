@@ -612,6 +612,8 @@ export interface AcpAdapterV2Flavor {
     event: AcpSessionRuntime.AcpSessionRuntimeEvent,
     cwd: string,
   ) => Effect.Effect<void>;
+  /** Schedules provider background work once after a foreground turn settles. */
+  readonly onTurnSettled?: Effect.Effect<void>;
   readonly subagentsIdleOnTurnCompletion?: boolean;
   /**
    * Subagents the agent goes on running after its prompt, with no update when one ends. Asked
@@ -10295,6 +10297,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               (followsAgentWorkState &&
                 rootSessionId !== null &&
                 hasWorkingDescendant(rootSessionId)));
+          if (flavor.onTurnSettled !== undefined) yield* flavor.onTurnSettled;
           yield* emitProviderEvent(
             settledStatus === "failed"
               ? {

@@ -11,7 +11,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   type LimitAccount,
+  antigravityUsageWindowMatchesModel,
   displayLimitWindows,
+  filterUsageWindowsForModel,
+  resolveProviderModelUsageWindows,
   cursorUsageWindowDetails,
   collectProviderUsageLimits,
   hasProviderUsageLimits,
@@ -28,6 +31,11 @@ import {
   resolveNewThreadModelSelection,
 } from "./usageLimits.ts";
 import { collectLimitNotices } from "./usageLimitsCopy.ts";
+
+it("keeps unrecognized quota windows available across Antigravity model families", () => {
+  expect(antigravityUsageWindowMatchesModel("custom-window", "custom-model")).toBe(true);
+  expect(antigravityUsageWindowMatchesModel("gemini-weekly", "custom-model")).toBe(false);
+});
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 
@@ -56,6 +64,35 @@ function provider(overrides: Partial<ServerProvider>): ServerProvider {
     ...overrides,
   };
 }
+
+it.each(["Auto", "Composer-2.5"])("uses Cursor's Auto pool for %s", (model) => {
+  const driver = ProviderDriverKind.make("cursor");
+  const auto = { ...window, id: "autoPercentUsed", usedPercent: 100 };
+  const api = { ...window, id: "apiPercentUsed", usedPercent: 100 };
+  const cursor = (...windows: Array<typeof api>) =>
+    provider({ driver, usageLimits: { checkedAt: window.resetsAt, windows } });
+
+  expect(filterUsageWindowsForModel([auto, api], driver, model)).toEqual([auto]);
+  expect(exhaustedUsageWindow(cursor(api), now, model)).toBeUndefined();
+  expect(exhaustedUsageWindow(cursor(auto), now, model)).toBeUndefined();
+  expect(exhaustedUsageWindow(cursor(auto, api), now, model)).toEqual(api);
+});
+
+it.each(["primary", "secondary"])(
+  "ignores Codex's exhausted individual credits while a %s plan window has quota",
+  (id) => {
+    const individual = { ...window, id: "individual", usedPercent: 100 };
+    const plan = { ...window, id };
+    const codex = (windows: ReadonlyArray<typeof individual>) =>
+      provider({ usageLimits: { checkedAt: window.resetsAt, windows } });
+
+    expect(exhaustedUsageWindow(codex([individual, plan]), now, "gpt-5.5")).toBeUndefined();
+    const exhaustedPlan = { ...plan, usedPercent: 100 };
+    expect(exhaustedUsageWindow(codex([individual, exhaustedPlan]), now, "gpt-5.5")).toEqual(
+      exhaustedPlan,
+    );
+  },
+);
 
 describe("new thread model fallback", () => {
   const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
@@ -132,6 +169,18 @@ describe("new thread model fallback", () => {
     ["cursor", ["autoPercentUsed"], "composer-2.5", false, undefined, undefined],
     ["cursor", ["autoPercentUsed", "apiPercentUsed"], "composer-2.5", true, undefined, undefined],
     ["codex", ["individual"], "gpt-5.5", true, undefined, undefined],
+    ["antigravity", ["gemini-five-hour"], "gemini-4-carbon", true, undefined, undefined],
+    ["antigravity", ["gemini-weekly"], "gpt-oss-120b", false, undefined, undefined],
+    [
+      "antigravity",
+      ["claude-gpt-five-hour"],
+      "anthropic/claude-sonnet-4-6",
+      true,
+      undefined,
+      undefined,
+    ],
+    ["antigravity", ["claude-gpt-weekly"], "gpt-oss-120b", true, undefined, undefined],
+    ["antigravity", ["claude-gpt-weekly"], "gemini-4-carbon", false, undefined, undefined],
     ["opencode", ["go_weekly"], "opencode/big-pickle", false, undefined, undefined],
     ["opencode", ["go_weekly"], "opencode-go/big-pickle", true, undefined, undefined],
     ["opencode", ["budget_model"], "opencode/other", false, ["opencode/limited"], undefined],
@@ -2079,5 +2128,385 @@ describe("ChatGPT sharing presentation", () => {
         auth: { status: "unauthenticated", subscriptionSharing: true },
       }),
     ).toBe(false);
+  });
+});
+
+describe("resolveProviderModelUsageWindows", () => {
+  const checkedAt = "2026-09-03T11:55:00.000Z";
+  const antigravityId = ProviderInstanceId.make("antigravity");
+  const claudeId = ProviderInstanceId.make("claudeAgent");
+  const codexId = ProviderInstanceId.make("codex");
+
+  const antigravityProvider = provider({
+    instanceId: antigravityId,
+    driver: ProviderDriverKind.make("antigravity"),
+    usageLimits: {
+      checkedAt,
+      windows: [
+        {
+          id: "gemini-weekly",
+          kind: "weekly",
+          label: "Gemini · Weekly",
+          usedPercent: 14,
+          windowDurationMins: 10_080,
+          resetsAt: "2026-09-08T08:22:00.000Z",
+        },
+        {
+          id: "claude-gpt-weekly",
+          kind: "weekly",
+          label: "Claude and GPT · Weekly",
+          usedPercent: 40,
+          windowDurationMins: 10_080,
+        },
+        {
+          id: "gemini-five-hour",
+          kind: "session",
+          label: "Gemini · 5 hours",
+          usedPercent: 2,
+          windowDurationMins: 300,
+          resetsAt: "2026-09-03T15:47:00.000Z",
+        },
+        {
+          id: "claude-gpt-five-hour",
+          kind: "session",
+          label: "Claude and GPT · 5 hours",
+          usedPercent: 0,
+          windowDurationMins: 300,
+        },
+      ],
+    },
+  });
+
+  const claudeProvider = provider({
+    instanceId: claudeId,
+    driver: ProviderDriverKind.make("claudeAgent"),
+    usageLimits: {
+      checkedAt,
+      windows: [
+        {
+          id: "seven_day",
+          kind: "weekly",
+          label: "Weekly",
+          usedPercent: 35,
+          windowDurationMins: 10_080,
+          resetsAt: "2026-09-08T00:00:00.000Z",
+        },
+        {
+          id: "seven_day_sonnet",
+          kind: "weekly",
+          label: "Weekly · Sonnet",
+          usedPercent: 20,
+          windowDurationMins: 10_080,
+          resetsAt: "2026-09-08T00:00:00.000Z",
+        },
+        {
+          id: "five_hour",
+          kind: "session",
+          label: "Session",
+          usedPercent: 12,
+          windowDurationMins: 300,
+          resetsAt: "2026-09-03T14:00:00.000Z",
+        },
+      ],
+    },
+  });
+
+  const codexProvider = provider({
+    instanceId: codexId,
+    driver: ProviderDriverKind.make("codex"),
+    usageLimits: {
+      checkedAt,
+      windows: [
+        {
+          id: "secondary",
+          kind: "weekly",
+          label: "Weekly",
+          usedPercent: 24,
+          windowDurationMins: 10_080,
+          resetsAt: "2026-09-09T00:00:00.000Z",
+        },
+        {
+          id: "primary",
+          kind: "session",
+          label: "Session",
+          usedPercent: 8,
+          windowDurationMins: 300,
+          resetsAt: "2026-09-03T16:00:00.000Z",
+        },
+      ],
+    },
+  });
+
+  it("filters Antigravity windows by selected model family with shorter windows first", () => {
+    const geminiWindows = resolveProviderModelUsageWindows({
+      providerInstanceId: antigravityId,
+      model: "gemini-4-neon",
+      providers: [antigravityProvider],
+      sources: [],
+      now,
+    });
+    expect(geminiWindows.map((entry) => entry.id)).toEqual(["gemini-five-hour", "gemini-weekly"]);
+
+    const claudeWindows = resolveProviderModelUsageWindows({
+      providerInstanceId: antigravityId,
+      model: "anthropic/claude-sonnet-4-6",
+      providers: [antigravityProvider],
+      sources: [],
+      now,
+    });
+    expect(claudeWindows.map((entry) => entry.id)).toEqual([
+      "claude-gpt-five-hour",
+      "claude-gpt-weekly",
+    ]);
+
+    const gptWindows = resolveProviderModelUsageWindows({
+      providerInstanceId: antigravityId,
+      model: "gpt-oss-120b",
+      providers: [antigravityProvider],
+      sources: [],
+      now,
+    });
+    expect(gptWindows.map((entry) => entry.id)).toEqual([
+      "claude-gpt-five-hour",
+      "claude-gpt-weekly",
+    ]);
+  });
+
+  it("filters Claude model-scoped windows and orders Claude and Codex windows shortest-first", () => {
+    const opusWindows = resolveProviderModelUsageWindows({
+      providerInstanceId: claudeId,
+      model: "claude-opus-4-6",
+      providers: [claudeProvider],
+      sources: [],
+      now,
+    });
+    expect(opusWindows.map((entry) => entry.id)).toEqual(["five_hour", "seven_day"]);
+
+    const sonnetWindows = resolveProviderModelUsageWindows({
+      providerInstanceId: claudeId,
+      model: "claude-sonnet-4-6",
+      providers: [claudeProvider],
+      sources: [],
+      now,
+    });
+    expect(sonnetWindows.map((entry) => entry.id)).toEqual([
+      "five_hour",
+      "seven_day",
+      "seven_day_sonnet",
+    ]);
+
+    const codexWindows = resolveProviderModelUsageWindows({
+      providerInstanceId: codexId,
+      model: "gpt-5.4",
+      providers: [codexProvider],
+      sources: [],
+      now,
+    });
+    expect(codexWindows.map((entry) => entry.id)).toEqual(["primary", "secondary"]);
+  });
+
+  it("returns an empty list when provider limits are unavailable, missing, or need access", () => {
+    const unsupported = provider({
+      instanceId: ProviderInstanceId.make("unsupported"),
+      usageLimits: { checkedAt, windows: [], unavailable: { reason: "unsupported" } },
+    });
+    const failed = provider({
+      instanceId: ProviderInstanceId.make("failed"),
+      usageLimits: { checkedAt, windows: [], unavailable: { reason: "probeFailed" } },
+    });
+    const needsAccess = provider({
+      instanceId: ProviderInstanceId.make("needs-access"),
+      usageLimits: { checkedAt, windows: [], needsUsageAccess: true },
+    });
+
+    for (const entry of [unsupported, failed, needsAccess]) {
+      expect(
+        resolveProviderModelUsageWindows({
+          providerInstanceId: entry.instanceId,
+          model: "gpt-5.4",
+          providers: [entry],
+          sources: [],
+          now,
+        }),
+      ).toEqual([]);
+    }
+    expect(
+      resolveProviderModelUsageWindows({
+        providerInstanceId: null,
+        model: "gpt-5.4",
+        providers: [codexProvider],
+        sources: [],
+        now,
+      }),
+    ).toEqual([]);
+  });
+
+  it("resolves pooled hub limits for a hub-routed instance and orders them shortest-first", () => {
+    const routed = provider({
+      instanceId: claudeId,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      auth: {
+        status: "authenticated",
+        type: "customEndpoint",
+        endpoint: "http://127.0.0.1:8317",
+      },
+      usageLimits: { checkedAt, windows: [], unavailable: { reason: "unsupported" } },
+    });
+    const hubSource = {
+      id: UsageLimitSourceId.make("hub"),
+      kind: "cliproxy" as const,
+      label: "Hub",
+      origin: "http://127.0.0.1:8317",
+      checkedAt,
+      accounts: [
+        {
+          id: "a.json",
+          driver: ProviderDriverKind.make("codex"),
+          models: ["gpt-5.6-sol"],
+          usageLimits: {
+            checkedAt,
+            windows: [
+              {
+                id: "secondary",
+                kind: "weekly" as const,
+                label: "Weekly",
+                usedPercent: 30,
+                windowDurationMins: 10_080,
+              },
+              {
+                id: "primary",
+                kind: "session" as const,
+                label: "Session",
+                usedPercent: 10,
+                windowDurationMins: 300,
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    const resolved = resolveProviderModelUsageWindows({
+      providerInstanceId: claudeId,
+      model: "gpt-5.6-sol[1m]",
+      providers: [routed],
+      sources: [hubSource],
+      now,
+    });
+    expect(resolved.map((entry) => ({ kind: entry.kind, usedPercent: entry.usedPercent }))).toEqual(
+      [
+        { kind: "session", usedPercent: 10 },
+        { kind: "weekly", usedPercent: 30 },
+      ],
+    );
+  });
+
+  it("filters Cursor and OpenCode model-specific buckets cleanly", () => {
+    const cursorWindows = [
+      { id: "totalPercentUsed", kind: "monthly" as const, label: "Overall", usedPercent: 25 },
+      { id: "autoPercentUsed", kind: "monthly" as const, label: "Cursor Models", usedPercent: 10 },
+      { id: "apiPercentUsed", kind: "monthly" as const, label: "Other Models", usedPercent: 40 },
+    ];
+    expect(
+      filterUsageWindowsForModel(
+        cursorWindows,
+        ProviderDriverKind.make("cursor"),
+        "composer-2.5",
+      ).map((entry) => entry.id),
+    ).toEqual(["autoPercentUsed"]);
+    expect(
+      filterUsageWindowsForModel(
+        cursorWindows,
+        ProviderDriverKind.make("cursor"),
+        "claude-opus-4-6",
+      ).map((entry) => entry.id),
+    ).toEqual(["apiPercentUsed"]);
+
+    const opencodeWindows = [
+      { id: "go_weekly", kind: "weekly" as const, label: "Go Weekly", usedPercent: 20 },
+      {
+        id: "budget_model",
+        kind: "session" as const,
+        label: "Limited",
+        usedPercent: 50,
+        modelIds: ["opencode/limited"],
+      },
+    ];
+    expect(
+      filterUsageWindowsForModel(
+        opencodeWindows,
+        ProviderDriverKind.make("opencode"),
+        "opencode-go/big-pickle",
+      ).map((entry) => entry.id),
+    ).toEqual(["go_weekly"]);
+    expect(
+      filterUsageWindowsForModel(
+        opencodeWindows,
+        ProviderDriverKind.make("opencode"),
+        "opencode/limited",
+      ).map((entry) => entry.id),
+    ).toEqual(["budget_model"]);
+  });
+
+  it("preserves modelIds restrictions on hub-routed pooled quota windows", () => {
+    const checkedAt = "2026-09-03T11:30:00.000Z";
+    const claudeId = ProviderInstanceId.make("claude-hub-scoped");
+    const routed = provider({
+      instanceId: claudeId,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      auth: {
+        status: "authenticated",
+        type: "customEndpoint",
+        endpoint: "http://127.0.0.1:8317",
+      },
+      usageLimits: { checkedAt, windows: [], unavailable: { reason: "unsupported" } },
+    });
+    const hubSource = {
+      id: UsageLimitSourceId.make("hub-scoped"),
+      kind: "cliproxy" as const,
+      label: "Hub",
+      origin: "http://127.0.0.1:8317",
+      checkedAt,
+      accounts: [
+        {
+          id: "acct-1.json",
+          driver: ProviderDriverKind.make("codex"),
+          models: ["model-alpha", "model-beta"],
+          usageLimits: {
+            checkedAt,
+            windows: [
+              {
+                id: "alpha_only",
+                kind: "session" as const,
+                label: "Alpha Only",
+                usedPercent: 35,
+                windowDurationMins: 300,
+                resetsAt: "2026-09-03T14:00:00.000Z",
+                modelIds: ["model-alpha"],
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    expect(
+      resolveProviderModelUsageWindows({
+        providerInstanceId: claudeId,
+        model: "model-alpha",
+        providers: [routed],
+        sources: [hubSource],
+        now,
+      }).map((entry) => ({ kind: entry.kind, label: entry.label, usedPercent: entry.usedPercent })),
+    ).toEqual([{ kind: "session", label: "Alpha Only", usedPercent: 35 }]);
+    expect(
+      resolveProviderModelUsageWindows({
+        providerInstanceId: claudeId,
+        model: "model-beta",
+        providers: [routed],
+        sources: [hubSource],
+        now,
+      }),
+    ).toEqual([]);
   });
 });

@@ -74,11 +74,14 @@ import {
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
+  type ComposerThreadDraftState,
+  deriveEffectiveComposerModelState,
   type DraftId,
   type DraftThreadState,
 } from "../composerDraftStore";
+import { type UnifiedSettings } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
-import { threadHasStarted } from "../lib/chatThreadActions";
+import { draftModelSelectionApplies, threadHasStarted } from "../lib/chatThreadActions";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadDetails } from "../state/threads";
 import {
@@ -551,6 +554,60 @@ export function resolveComposerProviderSelection(input: {
     requestedDriverKind,
     lockedContinuationGroupKey,
     unavailableProviderInstanceId,
+  };
+}
+
+export function resolveComposerUsageSelection(input: {
+  readonly entries: ReadonlyArray<ProviderInstanceEntry>;
+  readonly candidateInstanceIds: ReadonlyArray<ProviderInstanceId | null | undefined>;
+  readonly lockedProvider: ProviderDriverKind | null;
+  readonly lockedInstanceId: ProviderInstanceId | null | undefined;
+  readonly draft:
+    | Pick<
+        ComposerThreadDraftState,
+        "modelSelectionByProvider" | "activeProvider" | "modelSelectionExplicit"
+      >
+    | null
+    | undefined;
+  readonly threadStarted: boolean;
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly threadModelSelection: ModelSelection | null | undefined;
+  readonly projectModelSelection: ModelSelection | null | undefined;
+  readonly settings: UnifiedSettings;
+}): {
+  readonly providerInstanceId: ProviderInstanceId | null;
+  readonly providerDriver: ProviderDriverKind | null;
+  readonly model: string | null;
+} {
+  const selectedDraftInstanceId = draftModelSelectionApplies(input.draft, input.threadStarted)
+    ? (input.draft?.activeProvider ?? null)
+    : null;
+  const selection = resolveComposerProviderSelection({
+    entries: input.entries,
+    candidateInstanceIds: [selectedDraftInstanceId, ...input.candidateInstanceIds],
+    lockedProvider: input.lockedProvider,
+    lockedInstanceId: input.lockedInstanceId,
+  });
+  const selectedEntry = selection.selectedProviderEntry;
+  if (selectedEntry === undefined) {
+    return { providerInstanceId: null, providerDriver: null, model: null };
+  }
+  const model =
+    deriveEffectiveComposerModelState({
+      draft: input.draft,
+      threadStarted: input.threadStarted,
+      providers: input.providers,
+      selectedProvider: selectedEntry.driverKind,
+      selectedInstanceId: selectedEntry.instanceId,
+      requestedInstanceId: selection.requestedInstanceId,
+      threadModelSelection: input.threadModelSelection,
+      projectModelSelection: input.projectModelSelection,
+      settings: input.settings,
+    }).selectedModel || null;
+  return {
+    providerInstanceId: selectedEntry.instanceId,
+    providerDriver: selectedEntry.driverKind,
+    model,
   };
 }
 

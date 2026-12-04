@@ -27,8 +27,6 @@ export const THREAD_DETAILS_ITEMS = [
   },
   { id: "sideChats", label: msg("Side chats"), defaultVisible: true },
   { id: "tasks", label: msg("Agent tasks"), defaultVisible: false },
-  { id: "usage", label: msg("Usage limits"), defaultVisible: false },
-  { id: "context", label: msg("Context window"), defaultVisible: false },
   {
     id: "machineLoad",
     label: msg({ context: "thread details item: CPU, memory and disk use" })`Machine load`,
@@ -40,17 +38,10 @@ export type ThreadDetailsItemId = (typeof THREAD_DETAILS_ITEMS)[number]["id"];
 export type ThreadDetailsVisibility = Readonly<Record<ThreadDetailsItemId, boolean>>;
 
 type ThreadDetailsItem = (typeof THREAD_DETAILS_ITEMS)[number];
-type ThreadDetailsItemSettings = Pick<
-  ClientSettings,
-  "threadDetailsItems" | "threadDetailsUsageEnabled"
->;
+type ThreadDetailsItemSettings = Pick<ClientSettings, "threadDetailsItems"> &
+  Partial<Pick<ClientSettings, "threadDetailsUsageEnabled">>;
 
-// People who turned on the retired Labs toggle keep Usage and Context until they change them here.
-function defaultVisible(item: ThreadDetailsItem, settings: ThreadDetailsItemSettings) {
-  return item.id === "usage" || item.id === "context"
-    ? settings.threadDetailsUsageEnabled
-    : item.defaultVisible;
-}
+const THREAD_DETAILS_ITEM_IDS = new Set<string>(THREAD_DETAILS_ITEMS.map((item) => item.id));
 
 export function resolveThreadDetailsVisibility(
   settings: ThreadDetailsItemSettings,
@@ -58,19 +49,27 @@ export function resolveThreadDetailsVisibility(
   return Object.fromEntries(
     THREAD_DETAILS_ITEMS.map((item) => [
       item.id,
-      settings.threadDetailsItems[item.id] ?? defaultVisible(item, settings),
+      settings.threadDetailsItems[item.id] ?? item.defaultVisible,
     ]),
   ) as Record<ThreadDetailsItemId, boolean>;
 }
 
-/** Stores only choices that differ from the default, so a later default change reaches everyone else. */
+/** Stores only choices that differ from the default, dropping unknown retired keys. */
 export function setThreadDetailsItem(
   settings: ThreadDetailsItemSettings,
   item: ThreadDetailsItem,
   visible: boolean,
 ): ClientSettings["threadDetailsItems"] {
-  const { [item.id]: _previous, ...rest } = settings.threadDetailsItems;
-  return visible === defaultVisible(item, settings) ? rest : { ...rest, [item.id]: visible };
+  const next: Record<string, boolean> = {};
+  for (const [key, value] of Object.entries(settings.threadDetailsItems)) {
+    if (key !== item.id && THREAD_DETAILS_ITEM_IDS.has(key)) {
+      next[key] = value;
+    }
+  }
+  if (visible !== item.defaultVisible) {
+    next[item.id] = visible;
+  }
+  return next;
 }
 
 export function isDefaultThreadDetailsVisibility(visibility: ThreadDetailsVisibility) {
@@ -94,8 +93,6 @@ export const THREAD_DETAILS_BLOCKS = [
   { id: "automations", group: null, label: msg("Automations") },
   { id: "relationships", group: null, label: msg("Lineage and side chats") },
   { id: "tasks", group: null, label: msg("Agent tasks") },
-  { id: "usage", group: null, label: msg("Usage limits") },
-  { id: "context", group: null, label: msg("Context window") },
   {
     id: "machineLoad",
     group: null,
@@ -140,7 +137,7 @@ export function isDefaultThreadDetailsOrder(order: ReadonlyArray<ThreadDetailsBl
   return order.join() === DEFAULT_BLOCK_ORDER.join();
 }
 
-/** Also clears the retired Labs flag, so Usage and Context return to off. */
+/** Also clears the retired Labs flag so legacy persisted state is reset. */
 export const RESET_THREAD_DETAILS_ITEMS = {
   threadDetailsItems: {},
   threadDetailsOrder: [],

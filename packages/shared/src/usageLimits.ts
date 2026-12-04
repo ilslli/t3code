@@ -1,5 +1,5 @@
 import {
-  type EnvironmentId,
+  EnvironmentId,
   type ModelSelection,
   type ServerSettings,
   type ProjectId,
@@ -24,44 +24,165 @@ import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
 
+export const ANTIGRAVITY_USAGE_WINDOW_IDS = {
+  gemini: { session: "gemini-five-hour", weekly: "gemini-weekly" },
+  claudeGpt: { session: "claude-gpt-five-hour", weekly: "claude-gpt-weekly" },
+} as const;
+
+type AntigravityUsageWindows =
+  (typeof ANTIGRAVITY_USAGE_WINDOW_IDS)[keyof typeof ANTIGRAVITY_USAGE_WINDOW_IDS];
+export type AntigravityUsageWindowId = AntigravityUsageWindows[keyof AntigravityUsageWindows];
+
+export function antigravityUsageWindowMatchesModel(windowId: string, model: string): boolean {
+  const { gemini, claudeGpt } = ANTIGRAVITY_USAGE_WINDOW_IDS;
+  const modelId = model.slice(model.lastIndexOf("/") + 1);
+  if (windowId === gemini.session || windowId === gemini.weekly) {
+    return /^gemini(?:-|$)/i.test(modelId);
+  }
+  if (windowId === claudeGpt.session || windowId === claudeGpt.weekly) {
+    return /^(?:claude|gpt)(?:-|$)/i.test(modelId);
+  }
+  return true;
+}
+
+const CLAUDE_SCOPED_WINDOW_PREFIX = "seven_day_";
+
+function normalizeModelScopeToken(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+}
+
+const DEFAULT_WINDOW_DURATION_MINS: Record<ServerProviderUsageWindow["kind"], number> = {
+  session: 300,
+  weekly: 10_080,
+  monthly: 43_200,
+  other: Number.POSITIVE_INFINITY,
+};
+
+function effectiveWindowDurationMins(
+  window: Pick<ServerProviderUsageWindow, "kind" | "windowDurationMins">,
+): number {
+  return window.windowDurationMins !== undefined &&
+    Number.isFinite(window.windowDurationMins) &&
+    window.windowDurationMins > 0
+    ? window.windowDurationMins
+    : DEFAULT_WINDOW_DURATION_MINS[window.kind];
+}
+
+function cursorUsesAutoPool(model: string): boolean {
+  return /^(auto|default|grok|composer)/i.test(model);
+}
+
+function windowMatchesDeclaredModelScope(
+  window: Pick<ServerProviderUsageWindow, "modelIds" | "providerIds">,
+  model: string,
+): boolean {
+  return (
+    (window.modelIds === undefined || window.modelIds.includes(model)) &&
+    (window.providerIds === undefined || window.providerIds.includes(model.split("/")[0] ?? ""))
+  );
+}
+
+function driverWindowMatchesModel(
+  windowId: string,
+  driver: ServerProvider["driver"],
+  model: string,
+): boolean {
+  switch (driver) {
+    case "antigravity":
+      return antigravityUsageWindowMatchesModel(windowId, model);
+    case "claudeAgent":
+      if (windowId.startsWith(CLAUDE_SCOPED_WINDOW_PREFIX)) {
+        return normalizeModelScopeToken(model).includes(
+          windowId.slice(CLAUDE_SCOPED_WINDOW_PREFIX.length),
+        );
+      }
+      return true;
+    case "cursor": {
+      const usesAuto = cursorUsesAutoPool(model);
+      if (windowId === "autoPercentUsed") return usesAuto;
+      if (windowId === "apiPercentUsed") return !usesAuto;
+      return true;
+    }
+    case "opencode":
+      return !windowId.startsWith("go_") || model.startsWith("opencode-go/");
+    default:
+      return true;
+  }
+}
+
+function usageWindowMatchesModel(
+  window: Pick<ServerProviderUsageWindow, "id" | "modelIds" | "providerIds">,
+  driver: ServerProvider["driver"],
+  model: string | null | undefined,
+): boolean {
+  const normalizedModel = model?.trim();
+  return (
+    !normalizedModel ||
+    (windowMatchesDeclaredModelScope(window, normalizedModel) &&
+      driverWindowMatchesModel(window.id, driver, normalizedModel))
+  );
+}
+
+function sortUsageWindowsByDuration<
+  T extends Pick<ServerProviderUsageWindow, "kind" | "windowDurationMins">,
+>(windows: readonly T[]): T[] {
+  return [...windows].sort(
+    (left, right) =>
+      effectiveWindowDurationMins(left) - effectiveWindowDurationMins(right) ||
+      WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind],
+  );
+}
+
+export function filterUsageWindowsForModel(
+  windows: readonly ServerProviderUsageWindow[],
+  driver: ServerProvider["driver"],
+  model: string | null | undefined,
+): ServerProviderUsageWindow[] {
+  const matched = windows.filter((window) => usageWindowMatchesModel(window, driver, model));
+  const filtered =
+    driver === "cursor" &&
+    matched.some((window) => window.id === "autoPercentUsed" || window.id === "apiPercentUsed")
+      ? matched.filter((window) => window.id !== "totalPercentUsed")
+      : matched;
+  return sortUsageWindowsByDuration(filtered);
+}
+
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,
   model?: string,
 ) {
+  const driver = provider?.driver;
   const windows = provider?.usageLimits?.windows ?? [];
+  const normalizedModel = model?.trim();
   const exhausted = windows.filter(
     (window) =>
       (window.usedPercent ?? 0) >= 100 &&
-      (model === undefined || window.modelIds === undefined || window.modelIds.includes(model)) &&
-      (model === undefined ||
-        window.providerIds === undefined ||
-        window.providerIds.includes(model.split("/")[0] ?? "")) &&
+      (!normalizedModel || windowMatchesDeclaredModelScope(window, normalizedModel)) &&
       (!window.resetsAt ||
         !Number.isFinite(Date.parse(window.resetsAt)) ||
         Date.parse(window.resetsAt) > now),
   );
-  if (model === undefined) return exhausted[0];
-  switch (provider?.driver) {
-    case "cursor": {
-      const api = exhausted.find((window) => window.id === "apiPercentUsed");
-      const auto = exhausted.find((window) => window.id === "autoPercentUsed");
-      return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
+  if (!normalizedModel || driver === undefined) return exhausted[0];
+
+  if (driver === "cursor") {
+    const api = exhausted.find((window) => window.id === "apiPercentUsed");
+    if (api === undefined || driverWindowMatchesModel(api.id, driver, normalizedModel)) {
+      return api;
     }
-    case "codex": {
-      // Seat-based plans spend credits only past their plan windows, so the credit cap blocks only plans without them.
-      const hasPlanWindows = windows.some(
-        (window) => window.id === "primary" || window.id === "secondary",
-      );
-      return exhausted.find((window) => window.id !== "individual" || !hasPlanWindows);
-    }
-    case "opencode":
-      return exhausted.find(
-        (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
-      );
-    default:
-      return exhausted[0];
+    // Cursor's Auto pool spills into the API pool before the model is blocked.
+    return exhausted.some((window) => window.id === "autoPercentUsed") ? api : undefined;
   }
+
+  // Seat-based plans spend credits only past their plan windows.
+  const hasCodexPlanWindows =
+    driver === "codex" &&
+    windows.some((window) => window.id === "primary" || window.id === "secondary");
+  return exhausted.find(
+    (window) =>
+      (window.id !== "individual" || !hasCodexPlanWindows) &&
+      driverWindowMatchesModel(window.id, driver, normalizedModel),
+  );
 }
 
 export function resolveNewThreadModelSelection(input: {
@@ -906,7 +1027,7 @@ export function withUsageLimitsCommands(
 }
 
 /** The hubs an instance sends its requests through: those whose address is its endpoint. */
-export function instanceHubs(
+function instanceHubs(
   provider: ServerProvider,
   sources: UsageLimitSourceSnapshots,
 ): UsageLimitSourceSnapshots {
@@ -1089,4 +1210,124 @@ export function collectProviderUsageLimits(
     }
   }
   return { createdAt: DateTime.formatIso(DateTime.makeUnsafe(now)), accounts, notices };
+}
+
+// collectLimitAccounts keys its input by environment; resolution reads one, so any id serves.
+const RESOLUTION_ENVIRONMENT = EnvironmentId.make("model-usage-windows");
+
+function resolveHubPoolWindows(
+  driver: ServerProvider["driver"],
+  model: string | null,
+  providers: readonly ServerProvider[],
+  sources: UsageLimitSourceSnapshots,
+  now: number,
+): ServerProviderUsageWindow[] {
+  const routes = hubRoutes(sources, driver, model);
+  const routed = sources.map((source) => ({
+    ...source,
+    accounts: source.accounts.filter(routes),
+  }));
+  const readable = routed
+    .flatMap((source) => source.accounts)
+    .filter(
+      (account) =>
+        !account.usageLimits.needsUsageAccess && limitsNotice(account.usageLimits) === null,
+    );
+  if (readable.length === 0) return [];
+  const signedIn = providers.filter((provider) =>
+    readable.some(
+      (account) =>
+        account.driver === provider.driver &&
+        account.workspaceId === provider.auth.workspaceId &&
+        account.email !== undefined &&
+        account.email.toLowerCase() === provider.auth.email?.toLowerCase(),
+    ),
+  );
+  const presentations: LimitPresentations = new Map([
+    [
+      RESOLUTION_ENVIRONMENT,
+      {
+        entry: { target: { label: "" } },
+        serverConfig: { providers: signedIn, usageLimitSources: routed },
+      },
+    ],
+  ]);
+  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+  const windows: ServerProviderUsageWindow[] = [];
+  for (const pool of pools) {
+    const poolWindowsList = displayLimitWindows(pool).map((window): ServerProviderUsageWindow => {
+      const pooled = window.members.length > 1;
+      const nextReset = window.resets.find(
+        (reset) => reset.at > now && (!pooled || reset.restoresPercent > 0),
+      );
+      const resetsAt = nextReset?.member.window.resetsAt;
+      const durationMins = window.members.find(
+        (member) => member.window.windowDurationMins !== undefined,
+      )?.window.windowDurationMins;
+      const modelIds =
+        window.members.length > 0 &&
+        window.members.every((member) => member.window.modelIds !== undefined)
+          ? [...new Set(window.members.flatMap((member) => member.window.modelIds ?? []))]
+          : undefined;
+      const providerIds =
+        window.members.length > 0 &&
+        window.members.every((member) => member.window.providerIds !== undefined)
+          ? [...new Set(window.members.flatMap((member) => member.window.providerIds ?? []))]
+          : undefined;
+      return {
+        id: window.id,
+        kind: window.kind,
+        label: window.label,
+        usedPercent: Math.max(0, Math.min(100, 100 - window.remainingPercent)),
+        ...(durationMins !== undefined ? { windowDurationMins: durationMins } : {}),
+        ...(resetsAt !== undefined ? { resetsAt } : {}),
+        ...(modelIds !== undefined ? { modelIds } : {}),
+        ...(providerIds !== undefined ? { providerIds } : {}),
+      };
+    });
+    windows.push(...filterUsageWindowsForModel(poolWindowsList, pool.driver, model));
+  }
+  return sortUsageWindowsByDuration(windows);
+}
+
+export function resolveProviderModelUsageWindows(input: {
+  readonly providerInstanceId: ProviderInstanceId | null;
+  readonly model: string | null;
+  readonly providers: readonly ServerProvider[];
+  readonly sources: UsageLimitSourceSnapshots;
+  readonly now: number;
+}): ServerProviderUsageWindow[] {
+  const { providerInstanceId, model, providers, sources, now } = input;
+  if (providerInstanceId === null) return [];
+
+  const httpWindows = sources.flatMap((source) =>
+    source.kind === "http"
+      ? (source.quotaAccounts ?? []).flatMap((account) =>
+          account.providerInstanceId === providerInstanceId ? account.windows : [],
+        )
+      : [],
+  );
+
+  const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
+  if (!provider) {
+    return sortUsageWindowsByDuration(httpWindows);
+  }
+
+  const report = collectProviderUsageLimits(provider.instanceId, providers, sources, now, model);
+  const own =
+    report?.accounts.find((entry) => entry.instanceId === provider.instanceId)?.limits ??
+    provider.usageLimits;
+
+  let primaryWindows: ServerProviderUsageWindow[] = [];
+  if (own && !own.needsUsageAccess && limitsNotice(own) === null) {
+    primaryWindows = filterUsageWindowsForModel(own.windows, provider.driver, model);
+  } else {
+    const hubs = instanceHubs(provider, sources);
+    if (hubs.length > 0) {
+      primaryWindows = resolveHubPoolWindows(provider.driver, model, providers, hubs, now);
+    }
+  }
+
+  const filteredHttpWindows = filterUsageWindowsForModel(httpWindows, provider.driver, model);
+  return sortUsageWindowsByDuration([...primaryWindows, ...filteredHttpWindows]);
 }

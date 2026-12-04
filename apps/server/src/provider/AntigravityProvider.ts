@@ -8,15 +8,18 @@ import {
   type ServerProvider,
   type ServerProviderModel,
   type ServerProviderSlashCommand,
+  type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type * as EffectAcpErrors from "effect-acp/errors";
@@ -39,11 +42,18 @@ import {
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
 
+import {
+  makeUnavailableUsageLimits,
+  resolveUsageLimitsAfterProbe,
+} from "@t3tools/provider-core/server/usageLimits";
+import { antigravityAuthUsesBrowser } from "./antigravityAuthSupport.ts";
 import { antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";
 
 const EMPTY_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
 const MAX_WORKSPACE_SNAPSHOTS = 32;
 const HEALTH_CHECK_TIMEOUT_MS = 90_000;
+const USAGE_PROBE_TIMEOUT = "30 seconds";
+const USAGE_REFRESH_COOLDOWN_MS = 45_000;
 const SIGN_IN_MESSAGE = "Sign in with Google to use Antigravity.";
 const AUTH_UNCHECKED_MESSAGE =
   "Antigravity is installed. Google account access is not checked yet.";
@@ -204,6 +214,10 @@ interface AntigravityProviderOptions {
     EffectAcpErrors.AcpError | ProviderSetupError | AntigravityProbeIncompatibility
   >;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
+  readonly usageProbe?: {
+    readonly read: Effect.Effect<ServerProviderUsageLimits | undefined>;
+    readonly hasSavedSignIn: Effect.Effect<boolean>;
+  };
   readonly resolveMaintenance?: Effect.Effect<ProviderMaintenanceCapabilities>;
   /** Republishes the snapshot when something `stampIdentity` reads besides the draft changes. */
   readonly snapshotInputChanges?: Stream.Stream<unknown>;
@@ -271,6 +285,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     supportsTextGeneration: false,
     workspaceSnapshots: [],
   } satisfies ServerProviderDraft;
+  const providerScope = yield* Effect.scope;
+  const usageProbe =
+    settings.enabled && antigravityAuthUsesBrowser(settings.authMethod)
+      ? options.usageProbe
+      : undefined;
+  const usageReadInFlight = yield* Ref.make<Deferred.Deferred<void> | null>(null);
+  let lastUsageProbeAt = -Infinity;
   const metadata = yield* SubscriptionRef.make<AntigravityProviderState>({
     draft: initialDraft,
     authRevision: 0,
@@ -310,6 +331,68 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const getSnapshot = SubscriptionRef.get(metadata).pipe(
     Effect.flatMap((state) => options.stampIdentity(state.draft)),
   );
+
+  const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* (
+    background: boolean,
+  ) {
+    if (!usageProbe) return;
+    const before = yield* SubscriptionRef.get(metadata);
+    const { auth, installed } = before.draft;
+    if (!installed || auth.status === "unauthenticated") return;
+    if (auth.status !== "authenticated" && !(yield* usageProbe.hasSavedSignIn)) return;
+    const now = yield* DateTime.now;
+    const timestamp = DateTime.toEpochMillis(now);
+    if (background && timestamp - lastUsageProbeAt < USAGE_REFRESH_COOLDOWN_MS) return;
+
+    const readAndPublish = Effect.gen(function* () {
+      if ((yield* SubscriptionRef.get(metadata)).authRevision !== before.authRevision) return;
+      lastUsageProbeAt = timestamp;
+      const result = yield* usageProbe.read.pipe(Effect.timeoutOption(USAGE_PROBE_TIMEOUT));
+      const probed =
+        Option.getOrUndefined(result) ??
+        makeUnavailableUsageLimits({
+          checkedAt: DateTime.formatIso(now),
+          reason: "probeFailed",
+        });
+      yield* SubscriptionRef.updateSome(metadata, (state) => {
+        if (state.authRevision !== before.authRevision || !state.draft.installed) {
+          return Option.none();
+        }
+        const usageLimits = resolveUsageLimitsAfterProbe({
+          published: state.draft.usageLimits,
+          probed,
+        });
+        return Equal.equals(state.draft.usageLimits, usageLimits)
+          ? Option.none()
+          : Option.some({ ...state, draft: { ...state.draft, usageLimits } });
+      });
+    });
+
+    const done = yield* Deferred.make<void>();
+    yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const running = yield* Ref.modify(usageReadInFlight, (current) => [
+          current,
+          current ?? done,
+        ]);
+        if (running !== null) {
+          if (!background) yield* restore(Deferred.await(running));
+          return;
+        }
+        yield* restore(readAndPublish).pipe(
+          Effect.ensuring(
+            Ref.set(usageReadInFlight, null).pipe(
+              Effect.andThen(Deferred.succeed(done, undefined)),
+            ),
+          ),
+        );
+      }),
+    );
+  });
+  const refreshUsageInBackground =
+    usageProbe === undefined
+      ? Effect.void
+      : refreshUsage(true).pipe(Effect.interruptible, Effect.forkIn(providerScope), Effect.asVoid);
 
   const checkProvider = Effect.fn("checkAntigravityProvider")(function* () {
     if (!settings.enabled) return yield* getSnapshot;
@@ -406,15 +489,23 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     haveSettingsChanged: () => false,
     initialSnapshot: () => getSnapshot,
     checkProvider: checkProvider(),
-    enrichSnapshot: ({ publishSnapshot }) =>
-      Stream.merge(
-        SubscriptionRef.changes(metadata),
-        Stream.mapEffect(options.snapshotInputChanges ?? Stream.empty, () =>
-          SubscriptionRef.get(metadata),
-        ),
+    snapshotOwnsUsageLimits: usageProbe !== undefined,
+    enrichSnapshot: ({ snapshot, publishSnapshot }) =>
+      (snapshot.installed && snapshot.status !== "error"
+        ? refreshUsageInBackground
+        : Effect.void
       ).pipe(
-        Stream.runForEach((state) =>
-          options.stampIdentity(state.draft).pipe(Effect.flatMap(publishSnapshot)),
+        Effect.andThen(
+          Stream.merge(
+            SubscriptionRef.changes(metadata),
+            Stream.mapEffect(options.snapshotInputChanges ?? Stream.empty, () =>
+              SubscriptionRef.get(metadata),
+            ),
+          ).pipe(
+            Stream.runForEach((state) =>
+              options.stampIdentity(state.draft).pipe(Effect.flatMap(publishSnapshot)),
+            ),
+          ),
         ),
       ),
   });
@@ -546,12 +637,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* () {
     if (!settings.enabled) return;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
+    lastUsageProbeAt = -Infinity;
     const previousModes = yield* SubscriptionRef.modify(metadata, (state) => [
       state.draft.supportedRuntimeModes,
       {
         authRevision: state.authRevision + 1,
         draft: {
           ...state.draft,
+          usageLimits: undefined,
           auth: {
             status: "unauthenticated",
             ...(usesCredentials ? options.auth : {}),
@@ -607,7 +700,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   });
 
   return {
-    snapshot: { ...managed, getSnapshot },
+    snapshot: { ...managed, getSnapshot, refreshUsage: refreshUsage(false) },
+    onTurnSettled: refreshUsageInBackground,
     onSessionStarted,
     onConfigOptionsUpdated,
     onAvailableCommands,

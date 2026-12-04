@@ -30,6 +30,10 @@ export const ANTIGRAVITY_AUTH_BROWSER_MARKER = "__T3_ANTIGRAVITY_AUTH_URL__";
 export const ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE =
   "Sign in to Antigravity in Settings before you continue.";
 
+const ACP_DATA_DIRECTORY = "antigravity-acp";
+const ACP_TOKEN_FILE = "acp_token.json";
+const ACP_OAUTH_TOKEN_FILE = "antigravity-oauth-token";
+
 const maxAuthorizationUrlLength = 16_384;
 const maxBrowserHelperLineLength =
   Math.max(ANTIGRAVITY_AUTH_BROWSER_MARKER.length, ANTIGRAVITY_AUTH_STDOUT_PREFIX.length) +
@@ -384,6 +388,21 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
   },
 );
 
+export const hasAntigravitySavedSignIn = Effect.fn("AntigravityAuth.hasSavedSignIn")(function* (
+  profileDirectory: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  for (const name of [ACP_OAUTH_TOKEN_FILE, ACP_TOKEN_FILE]) {
+    const exists = yield* fs.stat(path.join(profileDirectory, ACP_DATA_DIRECTORY, name)).pipe(
+      Effect.map((info) => info.type === "File" && info.size > 0n),
+      Effect.orElseSucceed(() => false),
+    );
+    if (exists) return true;
+  }
+  return false;
+});
+
 export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(function* (input: {
   readonly profileDirectory: string;
   readonly baseEnv?: NodeJS.ProcessEnv;
@@ -432,7 +451,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   }
 
   const geminiHome = path.resolve(input.profileDirectory);
-  const acpDirectory = path.join(geminiHome, "antigravity-acp");
+  const acpDirectory = path.join(geminiHome, ACP_DATA_DIRECTORY);
   let caBundlePath: string | undefined;
   if (platform === "linux") {
     // Bundled Python may look for certificates at paths absent on this distribution.
@@ -458,7 +477,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     platform,
     geminiHome,
     acpDirectory,
-    tokenPath: path.join(acpDirectory, "acp_token.json"),
+    tokenPath: path.join(acpDirectory, ACP_TOKEN_FILE),
     browserCommand,
     ...(caBundlePath === undefined ? {} : { caBundlePath }),
   };
@@ -549,7 +568,7 @@ export function buildAntigravityAcpSpawnInput(input: {
       input.profile.geminiHome,
       "--app-data-dir",
       // The CLI joins this beneath gemini-dir, including when the value is absolute.
-      "antigravity-acp",
+      ACP_DATA_DIRECTORY,
     ],
     cwd: input.cwd,
     env: antigravityEnvironment(
