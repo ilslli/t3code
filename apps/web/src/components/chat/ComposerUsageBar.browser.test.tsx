@@ -508,4 +508,43 @@ describe("ComposerUsageBar", () => {
     expect(screen.container.querySelector('[data-slot="composer-quota-rings"]')).toBeNull();
     expect(screen.container.querySelector('[data-slot="composer-usage-bar-trailing"]')).toBeNull();
   });
+
+  it("opens context and quota tooltips promptly using its own TooltipProvider without an outer provider", async () => {
+    const quotaWindows: ServerProviderUsageWindow[] = [
+      {
+        id: "gemini-five-hour",
+        kind: "session",
+        label: "Gemini · 5 hours",
+        usedPercent: 12,
+        windowDurationMins: 300,
+      },
+    ];
+
+    await using screen = await render(
+      <div style={{ paddingTop: 240, width: 640 }}>
+        <ComposerUsageBar
+          contextWindow={contextSnapshot({
+            usedTokens: 18_092,
+            maxTokens: 475_000,
+            usedPercentage: (18_092 / 475_000) * 100,
+            autoCompactThreshold: null,
+          })}
+          averageCacheHitRate={0.71}
+          quotaWindows={quotaWindows}
+        />
+      </div>,
+    );
+
+    const contextTrigger = screen.container.querySelector<HTMLElement>(
+      '[data-slot="composer-context-cache-bar"]',
+    )!;
+    await userEvent.hover(contextTrigger);
+    await expect.element(page.getByText("18,092 / 475,000 (4%)")).toBeVisible();
+
+    const quotaTrigger = screen.container.querySelector<HTMLElement>(
+      '[data-window-id="gemini-five-hour"]',
+    )!;
+    await userEvent.hover(quotaTrigger);
+    await expect.element(page.getByText("Gemini · 5 hours")).toBeVisible();
+  });
 });

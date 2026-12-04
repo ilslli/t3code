@@ -12,7 +12,7 @@ import { usePrimarySettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { RefreshIcon } from "../ui/refresh-icon";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import {
   type ComposerQuotaTone,
   deriveComposerContextBarView,
@@ -363,6 +363,8 @@ export interface ComposerUsageBarProps {
   readonly className?: string;
 }
 
+const COMPOSER_USAGE_TOOLTIP_DELAY_MS = 150;
+
 export function ComposerUsageBar({
   contextWindow,
   averageCacheHitRate,
@@ -406,26 +408,28 @@ export function ComposerUsageBar({
   if (leftContent == null && rightContent == null) return null;
 
   return (
-    <div
-      data-slot="composer-usage-bar"
-      className={cn(
-        "surface-glass relative flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2.5 pt-1.5 text-2xs leading-tight text-muted-foreground",
-        className,
-      )}
-    >
-      {leftContent != null ? (
-        <div data-slot="composer-usage-bar-leading" className="flex min-w-0 items-center gap-2">
-          {leftContent}
-        </div>
-      ) : null}
-      {rightContent != null ? (
-        <div
-          data-slot="composer-usage-bar-trailing"
-          className="ml-auto flex min-w-0 items-center gap-2"
-        >
-          {rightContent}
-        </div>
-      ) : null}
-    </div>
+    <TooltipProvider delay={COMPOSER_USAGE_TOOLTIP_DELAY_MS}>
+      <div
+        data-slot="composer-usage-bar"
+        className={cn(
+          "surface-glass relative flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2.5 pt-1.5 text-2xs leading-tight text-muted-foreground",
+          className,
+        )}
+      >
+        {leftContent != null ? (
+          <div data-slot="composer-usage-bar-leading" className="flex min-w-0 items-center gap-2">
+            {leftContent}
+          </div>
+        ) : null}
+        {rightContent != null ? (
+          <div
+            data-slot="composer-usage-bar-trailing"
+            className="ml-auto flex min-w-0 items-center gap-2"
+          >
+            {rightContent}
+          </div>
+        ) : null}
+      </div>
+    </TooltipProvider>
   );
 }
