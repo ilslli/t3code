@@ -13,8 +13,6 @@ import { getActiveLocale, m, type MessageResolver } from "../../i18n/messages";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 
-export type ComposerContextBarTone = "error" | "warning" | null;
-
 export interface ComposerContextBarView {
   readonly usedLabel: string;
   readonly maxLabel: string | null;
@@ -24,7 +22,6 @@ export interface ComposerContextBarView {
   readonly cachedSegmentPercent: number | null;
   readonly uncachedSegmentPercent: number | null;
   readonly cacheHitPercent: number | null;
-  readonly tone: ComposerContextBarTone;
 }
 
 export type ComposerContextTooltipRowId =
@@ -89,14 +86,6 @@ export function deriveComposerContextBarView(
           ),
         );
   const usedPercent = fillPercent !== null ? Math.round(fillPercent) : null;
-  const tone: ComposerContextBarTone =
-    usedPercent === null
-      ? null
-      : usedPercent >= 90
-        ? "error"
-        : usedPercent >= 80
-          ? "warning"
-          : null;
 
   const clampedCacheRate =
     averageCacheHitRate !== null && Number.isFinite(averageCacheHitRate)
@@ -115,7 +104,6 @@ export function deriveComposerContextBarView(
     cachedSegmentPercent,
     uncachedSegmentPercent,
     cacheHitPercent,
-    tone,
   };
 }
 
@@ -123,13 +111,7 @@ function intlLocaleOf(locale: string | undefined): string {
   return locale === undefined || locale === "en" ? "en-US" : locale;
 }
 
-export function formatElapsedDuration(ms: number, resolve: MessageResolver = m): string {
-  const safeMs = Number.isFinite(ms) ? Math.max(0, ms) : 0;
-  if (safeMs < 10_000) {
-    const seconds = (Math.max(100, safeMs) / 1_000).toFixed(1).replace(/\.0$/, "");
-    return resolve(msg`${{ seconds }}s`);
-  }
-  const totalSeconds = Math.round(safeMs / 1_000);
+function formatWholeSecondsDuration(totalSeconds: number, resolve: MessageResolver): string {
   if (totalSeconds < 60) {
     return resolve(msg`${{ seconds: totalSeconds }}s`);
   }
@@ -145,6 +127,15 @@ export function formatElapsedDuration(ms: number, resolve: MessageResolver = m):
   return remainingMinutes > 0
     ? resolve(msg`${{ hours }}h ${{ minutes: remainingMinutes }}m`)
     : resolve(msg`${{ hours }}h`);
+}
+
+export function formatElapsedDuration(ms: number, resolve: MessageResolver = m): string {
+  const safeMs = Number.isFinite(ms) ? Math.max(0, ms) : 0;
+  if (safeMs < 10_000) {
+    const seconds = (Math.max(100, safeMs) / 1_000).toFixed(1).replace(/\.0$/, "");
+    return resolve(msg`${{ seconds }}s`);
+  }
+  return formatWholeSecondsDuration(Math.round(safeMs / 1_000), resolve);
 }
 
 export function formatCacheCountdown(
@@ -158,30 +149,15 @@ export function formatCacheCountdown(
   if (remainingMs <= 0) {
     return resolve(msg("Expired"));
   }
-  const totalSeconds = Math.ceil(remainingMs / 1_000);
-  if (totalSeconds < 60) {
-    return resolve(msg`${{ seconds: totalSeconds }}s`);
-  }
-  const totalMinutes = Math.floor(totalSeconds / 60);
-  const remainingSeconds = totalSeconds % 60;
-  if (totalMinutes < 60) {
-    return remainingSeconds > 0
-      ? resolve(msg`${{ minutes: totalMinutes }}m ${{ seconds: remainingSeconds }}s`)
-      : resolve(msg`${{ minutes: totalMinutes }}m`);
-  }
-  const hours = Math.floor(totalMinutes / 60);
-  const remainingMinutes = totalMinutes % 60;
-  return remainingMinutes > 0
-    ? resolve(msg`${{ hours }}h ${{ minutes: remainingMinutes }}m`)
-    : resolve(msg`${{ hours }}h`);
+  return formatWholeSecondsDuration(Math.ceil(remainingMs / 1_000), resolve);
 }
 
-export function formatOutputSpeed(tokensPerSecond: number): string {
+export function formatOutputSpeed(tokensPerSecond: number, resolve: MessageResolver = m): string {
   const formatted =
     tokensPerSecond >= 100
       ? `${Math.round(tokensPerSecond)}`
       : tokensPerSecond.toFixed(1).replace(/\.0$/, "");
-  return `${formatted} tok/s`;
+  return resolve(msg`${{ speed: formatted }} tok/s`);
 }
 
 export function formatSessionCost(
@@ -396,7 +372,7 @@ export function deriveComposerContextTooltipView(input: {
     activityRows.push({
       id: "output-speed",
       label: resolve(msg("Output speed")),
-      value: formatOutputSpeed(outputTokensPerSecond),
+      value: formatOutputSpeed(outputTokensPerSecond, resolve),
     });
   }
   if (activityRows.length > 0) {
@@ -456,21 +432,29 @@ export function deriveComposerQuotaTone(remaining: number): ComposerQuotaTone {
 
 export function formatShortQuotaWindowLabel(
   window: Pick<ServerProviderUsageWindow, "id" | "kind" | "label" | "windowDurationMins">,
+  resolve: MessageResolver = m,
 ): string {
+  const formatDays = (days: number) =>
+    resolve(msg({ context: "compact day count, e.g. 7d quota window" })`${{ days }}d`);
+  const formatHours = (hours: number) =>
+    resolve(msg({ context: "compact hour count, e.g. 5h quota window" })`${{ hours }}h`);
+  const formatMinutes = (minutes: number) =>
+    resolve(msg({ context: "compact minute count, e.g. 30m quota window" })`${{ minutes }}m`);
+
   const mins = window.windowDurationMins;
   if (mins !== undefined && Number.isFinite(mins) && mins > 0) {
-    if (mins >= 1440 && mins % 1440 === 0) return `${mins / 1440}d`;
-    if (mins >= 60 && mins % 60 === 0) return `${mins / 60}h`;
-    if (mins >= 1440) return `${Math.round(mins / 1440)}d`;
-    return `${Math.round(mins)}m`;
+    if (mins >= 1440 && mins % 1440 === 0) return formatDays(mins / 1440);
+    if (mins >= 60 && mins % 60 === 0) return formatHours(mins / 60);
+    if (mins >= 1440) return formatDays(Math.round(mins / 1440));
+    return formatMinutes(Math.round(mins));
   }
   switch (window.kind) {
     case "session":
-      return "5h";
+      return formatHours(5);
     case "weekly":
-      return "7d";
+      return formatDays(7);
     case "monthly":
-      return "30d";
+      return formatDays(30);
     default:
       return window.label;
   }
@@ -478,8 +462,9 @@ export function formatShortQuotaWindowLabel(
 
 export function deriveComposerQuotaRingItems(
   windows: ReadonlyArray<ServerProviderUsageWindow>,
+  resolve: MessageResolver = m,
 ): ReadonlyArray<ComposerQuotaRingItem> {
-  const baseLabels = windows.map((window) => formatShortQuotaWindowLabel(window));
+  const baseLabels = windows.map((window) => formatShortQuotaWindowLabel(window, resolve));
   const labelCounts = new Map<string, number>();
   for (const label of baseLabels) {
     labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
@@ -492,20 +477,23 @@ export function deriveComposerQuotaRingItems(
   return windows.map((window, index) => {
     const baseLabel = baseLabels[index]!;
     let shortLabel = baseLabel;
-    if ((labelCounts.get(baseLabel) ?? 0) > 1 && window.id.startsWith("seven_day_")) {
+    if ((labelCounts.get(baseLabel) ?? 0) > 1) {
       const suffix = window.label.split("·").at(1)?.trim();
       if (suffix) {
         shortLabel = `${baseLabel} ${suffix}`;
       }
     }
     const left = remainingPercent(window);
+    const rawRemaining = Number.isFinite(window.usedPercent)
+      ? Math.max(0, Math.min(100, 100 - (window.usedPercent ?? 0)))
+      : 100;
     return {
       key: (idCounts.get(window.id) ?? 0) > 1 ? `${window.id}:${index}` : window.id,
       id: window.id,
       shortLabel,
       label: window.label,
       remainingPercent: left,
-      tone: deriveComposerQuotaTone(left),
+      tone: deriveComposerQuotaTone(rawRemaining),
       resetsAt: window.resetsAt,
       window,
     };

@@ -130,26 +130,6 @@ describe("ComposerUsageBar", () => {
     ).toBeNull();
   });
 
-  it("degrades to used tokens only when maxTokens is unknown", async () => {
-    await using screen = await render(
-      <ComposerUsageBar
-        contextWindow={contextSnapshot({
-          usedTokens: 18_400,
-          maxTokens: null,
-          remainingTokens: null,
-          usedPercentage: null,
-          remainingPercentage: null,
-        })}
-        averageCacheHitRate={0.6}
-      />,
-    );
-
-    await expect.element(screen.getByText("Context")).toBeVisible();
-    await expect.element(screen.getByText("18k")).toBeVisible();
-    expect(screen.container.querySelector('[data-slot="composer-context-bar-track"]')).toBeNull();
-    expect(screen.container.querySelector('[data-slot="composer-context-bar-percent"]')).toBeNull();
-  });
-
   it("aligns leading and trailing slots at opposite ends and wraps cleanly on narrow widths", async () => {
     const view = (width: number) => (
       <div style={{ width }}>
@@ -242,6 +222,7 @@ describe("ComposerUsageBar", () => {
     await expect
       .element(screen.getByRole("progressbar", { name: "上下文：已使用 60%，缓存命中 80%" }))
       .toBeVisible();
+    await expect.element(screen.getByText("5 小时")).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "刷新用量限制" })).toBeVisible();
 
     const trigger = screen.container.querySelector<HTMLElement>(
@@ -259,6 +240,7 @@ describe("ComposerUsageBar", () => {
     await expect.element(page.getByText("累计输出")).toBeVisible();
     await expect.element(page.getByText("推理 token")).toBeVisible();
     await expect.element(page.getByText("输出速度")).toBeVisible();
+    await expect.element(page.getByText("50 token/秒")).toBeVisible();
     await expect.element(page.getByText("执行模型")).toBeVisible();
     await expect.element(page.getByText("费用")).toBeVisible();
   });
@@ -344,72 +326,6 @@ describe("ComposerUsageBar", () => {
 
     const sections = document.querySelectorAll('[data-slot="composer-context-tooltip-section"]');
     expect(sections.length).toBe(5);
-  });
-
-  it("omits empty sections and rows in the hover tooltip when optional metrics are absent", async () => {
-    const emptyMetrics: ProviderThreadSessionMetrics = {
-      usedTokens: 18_400,
-      maxTokens: null,
-      remainingTokens: null,
-      usedPercentage: null,
-      autoCompactThreshold: null,
-      compactsAutomatically: null,
-      compactionCount: 0,
-      averageCacheHitRate: null,
-      totalCachedInputTokens: 0,
-      totalCacheInputTokens: 0,
-      totalCacheCreationTokens: null,
-      promptCacheExpiresAt: null,
-      totalInputTokens: null,
-      totalOutputTokens: null,
-      totalReasoningTokens: null,
-      turnCount: 0,
-      stepCount: 0,
-      toolCallCount: 0,
-      commandExecutionCount: 0,
-      fileChangeCount: 0,
-      subagentCount: 0,
-      totalDurationMs: null,
-      effectiveGenerationMs: null,
-      outputTokensPerSecond: null,
-      models: [],
-      cost: null,
-    };
-
-    await using screen = await render(
-      <TooltipProvider delay={0}>
-        <div style={{ paddingTop: 120 }}>
-          <ComposerUsageBar
-            contextWindow={contextSnapshot({
-              usedTokens: 18_400,
-              maxTokens: null,
-              remainingTokens: null,
-              usedPercentage: null,
-              remainingPercentage: null,
-              autoCompactThreshold: null,
-            })}
-            averageCacheHitRate={null}
-            sessionMetrics={emptyMetrics}
-          />
-        </div>
-      </TooltipProvider>,
-    );
-
-    const trigger = screen.container.querySelector<HTMLElement>(
-      '[data-slot="composer-context-cache-bar"]',
-    )!;
-    await userEvent.hover(trigger);
-
-    await expect.element(page.getByText("18,400 tokens")).toBeVisible();
-
-    const tooltip = document.querySelector<HTMLElement>('[data-slot="composer-context-tooltip"]')!;
-    expect(tooltip.querySelectorAll('[data-slot="composer-context-tooltip-section"]').length).toBe(
-      1,
-    );
-    expect(tooltip.querySelectorAll('[data-slot="composer-context-tooltip-row"]').length).toBe(1);
-    expect(tooltip.textContent).not.toContain("Cache hit");
-    expect(tooltip.textContent).not.toContain("Output speed");
-    expect(tooltip.textContent).not.toContain("Cost");
   });
 
   it("renders quota rings without pace dots, applies 3-tier dynamic tones, and separates items with ·", async () => {

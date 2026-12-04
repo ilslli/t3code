@@ -20,13 +20,13 @@ import {
   deriveComposerQuotaTooltipView,
 } from "./ComposerUsageBar.logic";
 
-export interface ComposerContextCacheBarProps {
+interface ComposerContextCacheBarProps {
   readonly contextWindow: ContextWindowSnapshot;
   readonly averageCacheHitRate: number | null;
   readonly className?: string;
 }
 
-export function ComposerContextCacheBar({
+function ComposerContextCacheBar({
   contextWindow,
   averageCacheHitRate,
   className,
@@ -87,14 +87,7 @@ export function ComposerContextCacheBar({
               ) : (
                 <span
                   data-slot="composer-context-bar-solid"
-                  className={cn(
-                    "h-full w-full",
-                    view.tone === "error"
-                      ? "bg-error"
-                      : view.tone === "warning"
-                        ? "bg-warning"
-                        : "bg-muted-foreground/75",
-                  )}
+                  className="h-full w-full bg-muted-foreground/75"
                 />
               )}
             </span>
@@ -110,14 +103,7 @@ export function ComposerContextCacheBar({
       {view.usedPercent !== null ? (
         <span
           data-slot="composer-context-bar-percent"
-          className={cn(
-            "shrink-0 tabular-nums",
-            view.tone === "error"
-              ? "font-medium text-error-foreground"
-              : view.tone === "warning"
-                ? "font-medium text-warning-foreground"
-                : "text-muted-foreground",
-          )}
+          className="shrink-0 tabular-nums text-muted-foreground"
         >
           {`${view.usedPercent}%`}
         </span>
@@ -184,7 +170,7 @@ function ComposerContextTooltipContent({
   );
 }
 
-export interface ComposerQuotaRingsProps {
+interface ComposerQuotaRingsProps {
   readonly windows: ReadonlyArray<ServerProviderUsageWindow>;
   readonly onRefresh?: (() => void | Promise<unknown>) | undefined;
   readonly className?: string;
@@ -227,10 +213,11 @@ function ComposerQuotaTooltipContent({ window }: { readonly window: ServerProvid
   );
 }
 
-export function ComposerQuotaRings({ windows, onRefresh, className }: ComposerQuotaRingsProps) {
+function ComposerQuotaRings({ windows, onRefresh, className }: ComposerQuotaRingsProps) {
   const gt = useGT();
+  const m = useMessages();
   const [refreshing, setRefreshing] = useState(false);
-  const items = deriveComposerQuotaRingItems(windows);
+  const items = deriveComposerQuotaRingItems(windows, m);
   if (items.length === 0) return null;
 
   const refreshLabel = gt`Refresh usage limits`;

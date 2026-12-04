@@ -9311,6 +9311,7 @@
     },
     " with a prompt in the composer to stash it."
   ],
+  "517bdc3c3b458828": [["speed"], " tok/s"],
   "000eb0d8ff801e9b": "Context",
   "c777dcec7fc957e8": [["tokens"], " tokens"],
   "d85063b951d1352c": "Auto-compact",
@@ -9328,6 +9329,9 @@
   "3e9118144635f8e4": "Output speed",
   "84b73c62a8b6d37a": "Model",
   "d57eef71f53204b9": "Cost",
+  "3a17939ede78018a": [["days"], "d"],
+  "c4b7a699e69d5511": [["hours"], "h"],
+  "f8c03d0a639a0374": [["minutes"], "m"],
   "b7d2b3e87fd73e81": [["remaining"], "% left"],
   "f39cb9c5e2ccae9a": ["Resets momentarily · ", ["time"]],
   "faee49a94a7f52f7": ["Resets in ", ["duration"], " · ", ["time"]],

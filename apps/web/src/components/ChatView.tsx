@@ -282,8 +282,10 @@ import {
   composerDraftHasUserContent,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
+  deriveEffectiveComposerModelState,
   type DraftThreadEnvMode,
   composerTargetKey,
+  useComposerDraftModelState,
   useComposerDraftStore,
   DraftId,
 } from "../composerDraftStore";
@@ -775,6 +777,7 @@ export default function ChatView(props: ChatViewProps) {
       ? (draft.modelSelectionByProvider[draft.activeProvider] ?? null)
       : null;
   });
+  const composerDraftModelState = useComposerDraftModelState(composerDraftTarget);
   const composerHasAttachments = useComposerDraftStore((store) => {
     const draft = store.getComposerDraft(composerDraftTarget);
     return (draft?.images.length ?? 0) > 0 || (draft?.files.length ?? 0) > 0;
@@ -1586,25 +1589,35 @@ export default function ChatView(props: ChatViewProps) {
     activeProject?.id ?? null,
   );
   const activeThreadModelInstanceId = activeThread?.modelSelection.instanceId;
-  const { selectedProviderEntry, requestedDriverKind } = resolveComposerProviderSelection({
-    entries: providerInstanceEntries,
-    candidateInstanceIds: [
-      selectedProviderByThreadId,
-      activeRuntime?.providerInstanceId,
-      activeThreadModelInstanceId,
-      activeProjectDefaultModelSelection?.instanceId,
-    ],
-    lockedProvider,
-    lockedInstanceId: activeRuntime?.providerInstanceId ?? activeThreadModelInstanceId,
-  });
+  const { selectedProviderEntry, requestedDriverKind, requestedInstanceId } =
+    resolveComposerProviderSelection({
+      entries: providerInstanceEntries,
+      candidateInstanceIds: [
+        selectedProviderByThreadId,
+        activeRuntime?.providerInstanceId,
+        activeThreadModelInstanceId,
+        activeProjectDefaultModelSelection?.instanceId,
+      ],
+      lockedProvider,
+      lockedInstanceId: activeRuntime?.providerInstanceId ?? activeThreadModelInstanceId,
+    });
   const selectedProvider = selectedProviderEntry?.driverKind ?? requestedDriverKind;
   const activeProviderInstanceId = selectedProviderEntry?.instanceId ?? null;
   const activeProviderStatus = selectedProviderEntry?.snapshot ?? null;
   const activeUsageModel =
-    [
-      composerModelSelectionApplies ? composerSelectedModelSelection : null,
-      activeThread?.modelSelection,
-    ].find((selection) => selection?.instanceId === activeProviderInstanceId)?.model ?? null;
+    activeProviderInstanceId !== null
+      ? deriveEffectiveComposerModelState({
+          draft: composerDraftModelState,
+          threadStarted: threadHasStarted(activeThread),
+          providers: providerStatuses,
+          selectedProvider,
+          selectedInstanceId: activeProviderInstanceId,
+          requestedInstanceId,
+          threadModelSelection: activeThread?.modelSelection,
+          projectModelSelection: activeProjectDefaultModelSelection,
+          settings,
+        }).selectedModel || null
+      : null;
   const conversationProviderStatus =
     providerStatuses.find((status) => status.instanceId === activeRuntime?.providerInstanceId) ??
     activeProviderStatus;
@@ -1755,7 +1768,7 @@ export default function ChatView(props: ChatViewProps) {
   const activeSessionMetrics = deriveActiveProviderThreadSessionMetrics({
     turns: serverProjection?.providerTurns ?? [],
     turnItems: serverProjection?.turnItems ?? EMPTY_TURN_ITEMS,
-    providerThread: activeProviderThread,
+    providerThread: serverProjection === null ? null : (activeProviderThread ?? null),
     contextWindow: activeContextWindow,
   });
   const activeAverageCacheHitRate = activeSessionMetrics.averageCacheHitRate;

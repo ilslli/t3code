@@ -5,12 +5,16 @@ import type {
 import type { ServerProviderUsageWindow } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { m, type MessageResolver } from "../../i18n/messages";
 import {
   deriveComposerContextBarView,
   deriveComposerContextTooltipView,
   deriveComposerQuotaRingItems,
   deriveComposerQuotaTone,
   deriveComposerQuotaTooltipView,
+  formatCacheCountdown,
+  formatElapsedDuration,
+  formatOutputSpeed,
   formatSessionCost,
   formatShortQuotaWindowLabel,
 } from "./ComposerUsageBar.logic";
@@ -57,7 +61,6 @@ describe("deriveComposerContextBarView", () => {
       cachedSegmentPercent: 75,
       uncachedSegmentPercent: 25,
       cacheHitPercent: 75,
-      tone: null,
     });
   });
 
@@ -75,7 +78,6 @@ describe("deriveComposerContextBarView", () => {
       cachedSegmentPercent: null,
       uncachedSegmentPercent: null,
       cacheHitPercent: null,
-      tone: "warning",
     });
   });
 
@@ -99,20 +101,24 @@ describe("deriveComposerContextBarView", () => {
       cachedSegmentPercent: 50,
       uncachedSegmentPercent: 50,
       cacheHitPercent: 50,
-      tone: null,
     });
   });
 
-  it("clamps occupancy and cache hit rate and marks >=90% as error tone", () => {
+  it("clamps occupancy and cache hit rate within 0..100 without adding tone", () => {
     const view = deriveComposerContextBarView(
       snapshot({ usedTokens: 240_000, maxTokens: 200_000, usedPercentage: 120 }),
       1.4,
     );
-    expect(view.fillPercent).toBe(100);
-    expect(view.usedPercent).toBe(100);
-    expect(view.cachedSegmentPercent).toBe(100);
-    expect(view.uncachedSegmentPercent).toBe(0);
-    expect(view.tone).toBe("error");
+    expect(view).toEqual({
+      usedLabel: "240k",
+      maxLabel: "200k",
+      tokenSummary: "240k/200k",
+      fillPercent: 100,
+      usedPercent: 100,
+      cachedSegmentPercent: 100,
+      uncachedSegmentPercent: 0,
+      cacheHitPercent: 100,
+    });
   });
 });
 
@@ -292,6 +298,45 @@ describe("deriveComposerContextTooltipView", () => {
 
     expect(formatSessionCost({ amount: 1.5, currency: "credits" }, "en")).toBe("1.50 credits");
   });
+
+  it("resolves output speed through the provided message resolver", () => {
+    const taggedResolve = ((message, values) => `[loc:${m(message, values)}]`) as MessageResolver;
+    expect(formatOutputSpeed(75, taggedResolve)).toBe("[loc:75 tok/s]");
+
+    const view = deriveComposerContextTooltipView({
+      contextWindow: snapshot(),
+      averageCacheHitRate: null,
+      sessionMetrics: sessionMetrics({ outputTokensPerSecond: 120.4 }),
+      nowMs: Date.parse("2026-12-03T05:01:00.000Z"),
+      resolve: taggedResolve,
+      locale: "en",
+    });
+    const speedRow = view.sections
+      .find((section) => section.id === "activity")
+      ?.rows.find((row) => row.id === "output-speed");
+    expect(speedRow?.value).toBe("[loc:120 tok/s]");
+  });
+});
+
+describe("duration formatting helpers", () => {
+  it("formats elapsed durations across sub-10s, seconds, minutes, and hours", () => {
+    expect(formatElapsedDuration(4_500)).toBe("4.5s");
+    expect(formatElapsedDuration(45_000)).toBe("45s");
+    expect(formatElapsedDuration(120_000)).toBe("2m");
+    expect(formatElapsedDuration(125_000)).toBe("2m 5s");
+    expect(formatElapsedDuration(3_600_000)).toBe("1h");
+    expect(formatElapsedDuration(5_400_000)).toBe("1h 30m");
+  });
+
+  it("formats cache countdown across expired, seconds, minutes, and hours", () => {
+    const nowMs = Date.parse("2026-12-03T05:00:00.000Z");
+    expect(formatCacheCountdown("2026-12-03T05:00:00.000Z", nowMs)).toBe("Expired");
+    expect(formatCacheCountdown("2026-12-03T05:00:30.000Z", nowMs)).toBe("30s");
+    expect(formatCacheCountdown("2026-12-03T05:04:00.000Z", nowMs)).toBe("4m");
+    expect(formatCacheCountdown("2026-12-03T05:04:12.000Z", nowMs)).toBe("4m 12s");
+    expect(formatCacheCountdown("2026-12-03T07:00:00.000Z", nowMs)).toBe("2h");
+    expect(formatCacheCountdown("2026-12-03T07:15:00.000Z", nowMs)).toBe("2h 15m");
+  });
 });
 
 describe("deriveComposerQuotaTone", () => {
@@ -380,6 +425,99 @@ describe("deriveComposerQuotaRingItems", () => {
       { id: "seven_day", shortLabel: "7d", remainingPercent: 20, tone: "warning" },
       { id: "seven_day_sonnet", shortLabel: "7d Sonnet", remainingPercent: 10, tone: "error" },
     ]);
+  });
+
+  it("classifies quota ring tones from unrounded remaining percentage while rounding displayed text", () => {
+    const windows: ServerProviderUsageWindow[] = [
+      {
+        id: "just-above-warning",
+        kind: "session",
+        label: "Session",
+        usedPercent: 79.6,
+        windowDurationMins: 300,
+      },
+      {
+        id: "exact-warning",
+        kind: "session",
+        label: "Session",
+        usedPercent: 80,
+        windowDurationMins: 300,
+      },
+      {
+        id: "just-above-error",
+        kind: "weekly",
+        label: "Weekly",
+        usedPercent: 89.6,
+        windowDurationMins: 10_080,
+      },
+      {
+        id: "exact-error",
+        kind: "weekly",
+        label: "Weekly",
+        usedPercent: 90,
+        windowDurationMins: 10_080,
+      },
+    ];
+
+    const items = deriveComposerQuotaRingItems(windows);
+    expect(items.map(({ id, remainingPercent, tone }) => ({ id, remainingPercent, tone }))).toEqual(
+      [
+        { id: "just-above-warning", remainingPercent: 20, tone: "healthy" },
+        { id: "exact-warning", remainingPercent: 20, tone: "warning" },
+        { id: "just-above-error", remainingPercent: 10, tone: "warning" },
+        { id: "exact-error", remainingPercent: 10, tone: "error" },
+      ],
+    );
+  });
+
+  it("disambiguates duplicate short labels generically without checking vendor ID prefixes", () => {
+    const windows: ServerProviderUsageWindow[] = [
+      {
+        id: "weekly_pro",
+        kind: "weekly",
+        label: "Weekly · Pro",
+        usedPercent: 15,
+        windowDurationMins: 10_080,
+      },
+      {
+        id: "weekly_flash",
+        kind: "weekly",
+        label: "Weekly · Flash",
+        usedPercent: 25,
+        windowDurationMins: 10_080,
+      },
+    ];
+
+    const items = deriveComposerQuotaRingItems(windows);
+    expect(items.map(({ id, shortLabel }) => ({ id, shortLabel }))).toEqual([
+      { id: "weekly_pro", shortLabel: "7d Pro" },
+      { id: "weekly_flash", shortLabel: "7d Flash" },
+    ]);
+  });
+
+  it("resolves compact quota window labels through the provided message resolver", () => {
+    const taggedResolve = ((message, values) => `[loc:${m(message, values)}]`) as MessageResolver;
+    const windows: ServerProviderUsageWindow[] = [
+      {
+        id: "five_hour",
+        kind: "session",
+        label: "Session",
+        usedPercent: 10,
+        windowDurationMins: 300,
+      },
+      {
+        id: "weekly",
+        kind: "weekly",
+        label: "Weekly",
+        usedPercent: 20,
+        windowDurationMins: 10_080,
+      },
+      { id: "burst", kind: "other", label: "Burst", usedPercent: 30, windowDurationMins: 90 },
+    ];
+
+    expect(formatShortQuotaWindowLabel(windows[0]!, taggedResolve)).toBe("[loc:5h]");
+    const items = deriveComposerQuotaRingItems(windows, taggedResolve);
+    expect(items.map((item) => item.shortLabel)).toEqual(["[loc:5h]", "[loc:7d]", "[loc:90m]"]);
   });
 });
 
