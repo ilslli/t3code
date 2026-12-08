@@ -9,6 +9,7 @@ import { Fragment, useState } from "react";
 
 import { useNowSecond } from "../../hooks/useNowSecond";
 import { usePrimarySettings } from "../../hooks/useSettings";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { RefreshIcon } from "../ui/refresh-icon";
@@ -42,7 +43,8 @@ function ComposerContextCacheBar({
   className,
 }: ComposerContextCacheBarProps) {
   const gt = useGT();
-  const view = deriveComposerContextBarView(contextWindow, averageCacheHitRate);
+  const formattingLocale = useFormattingLocale();
+  const view = deriveComposerContextBarView(contextWindow, averageCacheHitRate, formattingLocale);
   const label = gt({ context: "context window row label" })`Context`;
   const progressAriaLabel =
     view.usedPercent !== null && view.cacheHitPercent !== null

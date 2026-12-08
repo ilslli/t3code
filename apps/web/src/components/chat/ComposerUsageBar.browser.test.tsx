@@ -10,7 +10,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { TooltipProvider } from "../ui/tooltip";
-import { ComposerSurface } from "./ComposerSurface";
+import { ComposerSurface, composerMainSurfaceClassName } from "./ComposerSurface";
 import { ComposerUsageBar } from "./ComposerUsageBar";
 
 function contextSnapshot(overrides: Partial<ContextWindowSnapshot> = {}): ContextWindowSnapshot {
@@ -52,14 +52,14 @@ describe("ComposerUsageBar", () => {
     expect(screen.getByTestId("wrapper").element().getBoundingClientRect().height).toBe(0);
   });
 
-  it("renders persistent segmented blue/orange cache bar below ComposerSurface.Main", async () => {
+  it("renders persistent segmented blue/orange cache bar below the main composer surface", async () => {
     await using screen = await render(
       <div style={{ width: 640 }}>
         <ComposerSurface.Shell contextRow>
           <ComposerSurface.Host>
-            <ComposerSurface.Main>
+            <div data-chat-composer-main-surface="true" className={composerMainSurfaceClassName()}>
               <div style={{ height: 48 }}>Composer body</div>
-            </ComposerSurface.Main>
+            </div>
           </ComposerSurface.Host>
           <ComposerUsageBar contextWindow={contextSnapshot()} averageCacheHitRate={0.75} />
         </ComposerSurface.Shell>
@@ -133,7 +133,7 @@ describe("ComposerUsageBar", () => {
   it("aligns context bar and quota rings at opposite ends and wraps cleanly on narrow widths", async () => {
     const quotaWindows: ServerProviderUsageWindow[] = [
       {
-        id: "gemini-five-hour",
+        id: "gemini-5h",
         kind: "session",
         label: "Gemini · 5 hours",
         usedPercent: 8,
@@ -213,7 +213,7 @@ describe("ComposerUsageBar", () => {
 
     const quotaWindows: ServerProviderUsageWindow[] = [
       {
-        id: "gemini-five-hour",
+        id: "gemini-5h",
         kind: "session",
         label: "Gemini · 5 hours",
         usedPercent: 6,
@@ -351,7 +351,7 @@ describe("ComposerUsageBar", () => {
   it("renders quota rings with distinct 3-tier dynamic stroke colors and no pace dot", async () => {
     const quotaWindows: ServerProviderUsageWindow[] = [
       {
-        id: "gemini-five-hour",
+        id: "gemini-5h",
         kind: "session",
         label: "Gemini · 5 hours",
         usedPercent: 2,
@@ -410,7 +410,7 @@ describe("ComposerUsageBar", () => {
   it("shows reset countdown in quota hover tooltip and omits reset line for unactivated windows", async () => {
     const quotaWindows: ServerProviderUsageWindow[] = [
       {
-        id: "gemini-five-hour",
+        id: "gemini-5h",
         kind: "session",
         label: "Gemini · 5 hours",
         usedPercent: 6,
@@ -418,7 +418,7 @@ describe("ComposerUsageBar", () => {
         resetsAt: "2026-12-03T07:15:00.000Z",
       },
       {
-        id: "claude-gpt-five-hour",
+        id: "3p-5h",
         kind: "session",
         label: "Claude and GPT · 5 hours",
         usedPercent: 0,
@@ -439,9 +439,7 @@ describe("ComposerUsageBar", () => {
       </TooltipProvider>,
     );
 
-    const activeRing = screen.container.querySelector<HTMLElement>(
-      '[data-window-id="gemini-five-hour"]',
-    )!;
+    const activeRing = screen.container.querySelector<HTMLElement>('[data-window-id="gemini-5h"]')!;
     await userEvent.hover(activeRing);
 
     await expect.element(page.getByText("Gemini · 5 hours")).toBeVisible();
@@ -449,7 +447,7 @@ describe("ComposerUsageBar", () => {
     await expect.element(page.getByText(/Resets in 2h 15m/)).toBeVisible();
 
     const unactivatedRing = screen.container.querySelector<HTMLElement>(
-      '[data-window-id="claude-gpt-five-hour"]',
+      '[data-window-id="3p-5h"]',
     )!;
     await userEvent.hover(unactivatedRing);
 
@@ -512,7 +510,7 @@ describe("ComposerUsageBar", () => {
   it("opens context and quota tooltips promptly using its own TooltipProvider without an outer provider", async () => {
     const quotaWindows: ServerProviderUsageWindow[] = [
       {
-        id: "gemini-five-hour",
+        id: "gemini-5h",
         kind: "session",
         label: "Gemini · 5 hours",
         usedPercent: 12,
@@ -542,7 +540,7 @@ describe("ComposerUsageBar", () => {
     await expect.element(page.getByText("18,092 / 475,000 (4%)")).toBeVisible();
 
     const quotaTrigger = screen.container.querySelector<HTMLElement>(
-      '[data-window-id="gemini-five-hour"]',
+      '[data-window-id="gemini-5h"]',
     )!;
     await userEvent.hover(quotaTrigger);
     await expect.element(page.getByText("Gemini · 5 hours")).toBeVisible();
