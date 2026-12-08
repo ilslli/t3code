@@ -51,6 +51,7 @@ describe("deriveComposerContextBarView", () => {
     const view = deriveComposerContextBarView(
       snapshot({ usedTokens: 45_200, maxTokens: 200_000, usedPercentage: 22.6 }),
       0.75,
+      "en",
     );
     expect(view).toEqual({
       usedLabel: "45k",
@@ -68,6 +69,7 @@ describe("deriveComposerContextBarView", () => {
     const view = deriveComposerContextBarView(
       snapshot({ usedTokens: 170_000, maxTokens: 200_000, usedPercentage: 85 }),
       null,
+      "en",
     );
     expect(view).toEqual({
       usedLabel: "170k",
@@ -81,21 +83,22 @@ describe("deriveComposerContextBarView", () => {
     });
   });
 
-  it("degrades to used tokens only when maxTokens is unknown", () => {
+  it("uses the formatting locale for fractional compact token counts without a maximum", () => {
     const view = deriveComposerContextBarView(
       snapshot({
-        usedTokens: 12_400,
+        usedTokens: 1_240,
         maxTokens: null,
         remainingTokens: null,
         usedPercentage: null,
         remainingPercentage: null,
       }),
       0.5,
+      "de",
     );
     expect(view).toEqual({
-      usedLabel: "12k",
+      usedLabel: "1,2k",
       maxLabel: null,
-      tokenSummary: "12k",
+      tokenSummary: "1,2k",
       fillPercent: null,
       usedPercent: null,
       cachedSegmentPercent: 50,
@@ -108,6 +111,7 @@ describe("deriveComposerContextBarView", () => {
     const view = deriveComposerContextBarView(
       snapshot({ usedTokens: 240_000, maxTokens: 200_000, usedPercentage: 120 }),
       1.4,
+      "en",
     );
     expect(view).toEqual({
       usedLabel: "240k",
@@ -323,7 +327,7 @@ describe("deriveComposerContextTooltipView", () => {
       maxTokens: 200.9,
       usedPercentage: null,
     });
-    const bar = deriveComposerContextBarView(fractional, null);
+    const bar = deriveComposerContextBarView(fractional, null, undefined);
     const tooltip = deriveComposerContextTooltipView({
       contextWindow: fractional,
       averageCacheHitRate: null,
@@ -545,7 +549,7 @@ describe("deriveComposerQuotaTooltipView", () => {
   it("includes full label, remaining percent, reset countdown, and formatted reset time", () => {
     const view = deriveComposerQuotaTooltipView({
       window: {
-        id: "gemini-five-hour",
+        id: "gemini-5h",
         kind: "session",
         label: "Gemini · 5 hours",
         usedPercent: 6,
@@ -565,7 +569,7 @@ describe("deriveComposerQuotaTooltipView", () => {
   it("omits resetLine for unactivated windows without resetsAt or with past resetsAt", () => {
     const unactivated = deriveComposerQuotaTooltipView({
       window: {
-        id: "claude-gpt-five-hour",
+        id: "3p-5h",
         kind: "session",
         label: "Claude and GPT · 5 hours",
         usedPercent: 0,

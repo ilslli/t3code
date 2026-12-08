@@ -24,25 +24,16 @@ import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
 
-export const ANTIGRAVITY_USAGE_WINDOW_IDS = {
-  gemini: { session: "gemini-five-hour", weekly: "gemini-weekly" },
-  claudeGpt: { session: "claude-gpt-five-hour", weekly: "claude-gpt-weekly" },
-} as const;
+function resolveAntigravityModelSlug(model: string, models: ServerProvider["models"]): string {
+  return models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
+}
 
-type AntigravityUsageWindows =
-  (typeof ANTIGRAVITY_USAGE_WINDOW_IDS)[keyof typeof ANTIGRAVITY_USAGE_WINDOW_IDS];
-export type AntigravityUsageWindowId = AntigravityUsageWindows[keyof AntigravityUsageWindows];
-
-export function antigravityUsageWindowMatchesModel(windowId: string, model: string): boolean {
-  const { gemini, claudeGpt } = ANTIGRAVITY_USAGE_WINDOW_IDS;
-  const modelId = model.slice(model.lastIndexOf("/") + 1);
-  if (windowId === gemini.session || windowId === gemini.weekly) {
-    return /^gemini(?:-|$)/i.test(modelId);
-  }
-  if (windowId === claudeGpt.session || windowId === claudeGpt.weekly) {
-    return /^(?:claude|gpt)(?:-|$)/i.test(modelId);
-  }
-  return true;
+function antigravityWindowMatchesSlug(windowId: string, slug: string): boolean {
+  const pool = windowId.match(/^(gemini|3p)-/)?.[1];
+  const family = slug.match(/^(gemini|claude|gpt)-/)?.[1];
+  return (
+    pool === undefined || family === undefined || (pool === "gemini") === (family === "gemini")
+  );
 }
 
 const CLAUDE_SCOPED_WINDOW_PREFIX = "seven_day_";
@@ -89,7 +80,7 @@ function driverWindowMatchesModel(
 ): boolean {
   switch (driver) {
     case "antigravity":
-      return antigravityUsageWindowMatchesModel(windowId, model);
+      return antigravityWindowMatchesSlug(windowId, model.slice(model.lastIndexOf("/") + 1));
     case "claudeAgent":
       if (windowId.startsWith(CLAUDE_SCOPED_WINDOW_PREFIX)) {
         return normalizeModelScopeToken(model).includes(
@@ -137,8 +128,13 @@ export function filterUsageWindowsForModel(
   windows: readonly ServerProviderUsageWindow[],
   driver: ServerProvider["driver"],
   model: string | null | undefined,
+  models: ServerProvider["models"] = [],
 ): ServerProviderUsageWindow[] {
-  const matched = windows.filter((window) => usageWindowMatchesModel(window, driver, model));
+  const slug =
+    driver === "antigravity" && model != null
+      ? resolveAntigravityModelSlug(model.trim(), models)
+      : model;
+  const matched = windows.filter((window) => usageWindowMatchesModel(window, driver, slug));
   const filtered =
     driver === "cursor" &&
     matched.some((window) => window.id === "autoPercentUsed" || window.id === "apiPercentUsed")
@@ -152,37 +148,42 @@ export function exhaustedUsageWindow(
   now: number,
   model?: string,
 ) {
-  const driver = provider?.driver;
   const windows = provider?.usageLimits?.windows ?? [];
-  const normalizedModel = model?.trim();
   const exhausted = windows.filter(
     (window) =>
       (window.usedPercent ?? 0) >= 100 &&
-      (!normalizedModel || windowMatchesDeclaredModelScope(window, normalizedModel)) &&
+      (model === undefined || windowMatchesDeclaredModelScope(window, model)) &&
       (!window.resetsAt ||
         !Number.isFinite(Date.parse(window.resetsAt)) ||
         Date.parse(window.resetsAt) > now),
   );
-  if (!normalizedModel || driver === undefined) return exhausted[0];
-
-  if (driver === "cursor") {
-    const api = exhausted.find((window) => window.id === "apiPercentUsed");
-    if (api === undefined || driverWindowMatchesModel(api.id, driver, normalizedModel)) {
-      return api;
+  if (model === undefined) return exhausted[0];
+  switch (provider?.driver) {
+    case "cursor": {
+      const api = exhausted.find((window) => window.id === "apiPercentUsed");
+      const auto = exhausted.find((window) => window.id === "autoPercentUsed");
+      return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
     }
-    // Cursor's Auto pool spills into the API pool before the model is blocked.
-    return exhausted.some((window) => window.id === "autoPercentUsed") ? api : undefined;
+    case "antigravity": {
+      // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
+      // A saved default is an alias of the model the instance advertises as its default.
+      const slug = resolveAntigravityModelSlug(model, provider.models);
+      return exhausted.find((window) => antigravityWindowMatchesSlug(window.id, slug));
+    }
+    case "codex": {
+      // Seat-based plans spend credits only past their plan windows, so the credit cap blocks only plans without them.
+      const hasPlanWindows = windows.some(
+        (window) => window.id === "primary" || window.id === "secondary",
+      );
+      return exhausted.find((window) => window.id !== "individual" || !hasPlanWindows);
+    }
+    case "opencode":
+      return exhausted.find(
+        (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
+      );
+    default:
+      return exhausted[0];
   }
-
-  // Seat-based plans spend credits only past their plan windows.
-  const hasCodexPlanWindows =
-    driver === "codex" &&
-    windows.some((window) => window.id === "primary" || window.id === "secondary");
-  return exhausted.find(
-    (window) =>
-      (window.id !== "individual" || !hasCodexPlanWindows) &&
-      driverWindowMatchesModel(window.id, driver, normalizedModel),
-  );
 }
 
 export function resolveNewThreadModelSelection(input: {
@@ -430,22 +431,32 @@ export interface LimitAccount {
 }
 
 export function collectHttpQuotaSources(presentations: Parameters<typeof collectLimitAccounts>[0]) {
-  return [...presentations].flatMap(([environmentId, presentation]) =>
-    (presentation.serverConfig?.usageLimitSources ?? []).flatMap((source) =>
-      source.kind === "http" && source.quotaAccounts?.length
-        ? [
-            {
-              ...source,
-              key: `${environmentId}:${source.id}`,
-              label:
-                presentations.size > 1
-                  ? `${presentation.entry.target.label} · ${source.label}`
-                  : source.label,
-            },
-          ]
-        : [],
-    ),
-  );
+  const sources = new Map<
+    string,
+    { source: UsageLimitSourceSnapshot; environmentLabels: Set<string> }
+  >();
+  for (const [environmentId, presentation] of presentations) {
+    for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
+      if (source.kind !== "http" || !source.quotaAccounts?.length) continue;
+      const key = hubIdentity(environmentId, source);
+      const seen = sources.get(key);
+      const environmentLabels = seen?.environmentLabels ?? new Set<string>();
+      environmentLabels.add(presentation.entry.target.label);
+      const freshest =
+        seen && Date.parse(seen.source.checkedAt) >= Date.parse(source.checkedAt)
+          ? seen.source
+          : source;
+      sources.set(key, { source: freshest, environmentLabels });
+    }
+  }
+  return [...sources].map(([key, { source, environmentLabels }]) => ({
+    ...source,
+    key,
+    label:
+      presentations.size > 1 && environmentLabels.size === 1
+        ? `${[...environmentLabels][0]} · ${source.label}`
+        : source.label,
+  }));
 }
 
 export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
@@ -604,7 +615,9 @@ export function unshownFailedHubAccounts(
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       for (const account of source.accounts) {
         if (account.usageLimits.unavailable?.reason !== "probeFailed") continue;
-        if (shownRows.has(hubRowKey(resolveKey, environmentId, source, account))) continue;
+        const row = hubRowKey(resolveKey, environmentId, source, account);
+        if (shownRows.has(row)) continue;
+        shownRows.add(row);
         failed.set(account, account.email ?? hubAccountName(account));
       }
     }
@@ -680,6 +693,66 @@ const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
   other: 3,
 };
 
+function antigravityWindowGroup(window: Pick<ServerProviderUsageWindow, "id" | "label">): {
+  readonly rank: number;
+  readonly key: string;
+} {
+  const separator = window.label.indexOf(" · ");
+  const labelGroup = separator > 0 ? window.label.slice(0, separator).trim().toLowerCase() : null;
+  const idPrefix = window.id.match(/^(.+)-[^-]+$/)?.[1]?.toLowerCase() ?? null;
+  const key =
+    (labelGroup !== "antigravity" ? labelGroup : null) ?? idPrefix ?? window.id.toLowerCase();
+  if (
+    idPrefix === "gemini" ||
+    idPrefix?.startsWith("gemini-") ||
+    labelGroup?.startsWith("gemini")
+  ) {
+    return { rank: 0, key };
+  }
+  if (
+    idPrefix === "3p" ||
+    idPrefix?.startsWith("3p-") ||
+    labelGroup?.includes("claude") ||
+    labelGroup?.includes("gpt")
+  ) {
+    return { rank: 1, key };
+  }
+  return { rank: 2, key };
+}
+
+function compareUsageWindows(
+  driver: ServerProvider["driver"] | undefined,
+  left: Pick<ServerProviderUsageWindow, "id" | "kind" | "label">,
+  right: Pick<ServerProviderUsageWindow, "id" | "kind" | "label">,
+): number {
+  if (driver === "antigravity") {
+    const leftGroup = antigravityWindowGroup(left);
+    const rightGroup = antigravityWindowGroup(right);
+    return (
+      leftGroup.rank - rightGroup.rank ||
+      leftGroup.key.localeCompare(rightGroup.key) ||
+      WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind] ||
+      left.id.localeCompare(right.id)
+    );
+  }
+  return WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind];
+}
+
+export function sortUsageWindows<
+  T extends Pick<ServerProviderUsageWindow, "id" | "kind" | "label">,
+>(driver: ServerProvider["driver"] | undefined, windows: readonly T[]): readonly T[] {
+  if (driver !== "antigravity" || windows.length < 2) return windows;
+  return [...windows].sort((left, right) => compareUsageWindows(driver, left, right));
+}
+
+function withOrderedWindows(
+  driver: ServerProvider["driver"],
+  limits: ServerProviderUsageLimits,
+): ServerProviderUsageLimits {
+  const windows = sortUsageWindows(driver, limits.windows);
+  return windows === limits.windows ? limits : { ...limits, windows };
+}
+
 export function collectLimitPools(
   accounts: readonly LimitAccount[],
   now: number,
@@ -693,7 +766,7 @@ export function collectLimitPools(
   return [...byDriver].map(([driver, members]) => {
     const orderWindow = members
       .flatMap((account) => account.limits.windows)
-      .sort((left, right) => WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind])[0];
+      .sort((left, right) => compareUsageWindows(driver, left, right))[0];
     const orderReset = (account: LimitAccount) => {
       const window = account.limits.windows.find(
         (window) => orderWindow && poolKey(driver, window) === poolKey(driver, orderWindow),
@@ -872,7 +945,8 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       resets,
     };
   });
-  return pools.sort((left, right) => WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind]);
+  const driver = accounts[0]?.driver;
+  return pools.sort((left, right) => compareUsageWindows(driver, left, right));
 }
 
 function limitsNotice(limits: ServerProviderUsageLimits): string | null {
@@ -1027,7 +1101,7 @@ export function withUsageLimitsCommands(
 }
 
 /** The hubs an instance sends its requests through: those whose address is its endpoint. */
-function instanceHubs(
+export function instanceHubs(
   provider: ServerProvider,
   sources: UsageLimitSourceSnapshots,
 ): UsageLimitSourceSnapshots {
@@ -1161,6 +1235,7 @@ export function collectProviderUsageLimits(
     const shownCredits = showHubCredits
       ? hubCredits.account.usageLimits.resetCredits
       : credits?.limits.resetCredits;
+    const orderedLimits = withOrderedWindows(provider.driver, limits);
     accounts.push({
       id: provider.instanceId,
       driver: provider.driver,
@@ -1178,7 +1253,7 @@ export function collectProviderUsageLimits(
       ...(provider.displayName ? { displayName: provider.displayName } : {}),
       ...(provider.accentColor ? { accentColor: provider.accentColor } : {}),
       ...(provider.auth.email ? { email: provider.auth.email } : {}),
-      limits: shownCredits ? { ...limits, resetCredits: shownCredits } : limits,
+      limits: shownCredits ? { ...orderedLimits, resetCredits: shownCredits } : orderedLimits,
     });
   }
   for (const source of shownHubs) {
@@ -1202,7 +1277,7 @@ export function collectProviderUsageLimits(
           : {}),
         ...(account.plan ? { plan: account.plan } : {}),
         ...(account.email ? { email: account.email } : {}),
-        limits: account.usageLimits,
+        limits: withOrderedWindows(account.driver, account.usageLimits),
       });
     }
     if (source.error && (matching.length > 0 || source.accounts.length === 0)) {
@@ -1320,14 +1395,28 @@ export function resolveProviderModelUsageWindows(input: {
 
   let primaryWindows: ServerProviderUsageWindow[] = [];
   if (own && !own.needsUsageAccess && limitsNotice(own) === null) {
-    primaryWindows = filterUsageWindowsForModel(own.windows, provider.driver, model);
+    primaryWindows = filterUsageWindowsForModel(
+      own.windows,
+      provider.driver,
+      model,
+      provider.models,
+    );
   } else {
     const hubs = instanceHubs(provider, sources);
     if (hubs.length > 0) {
-      primaryWindows = resolveHubPoolWindows(provider.driver, model, providers, hubs, now);
+      const routedModel =
+        provider.driver === "antigravity" && model !== null
+          ? resolveAntigravityModelSlug(model.trim(), provider.models)
+          : model;
+      primaryWindows = resolveHubPoolWindows(provider.driver, routedModel, providers, hubs, now);
     }
   }
 
-  const filteredHttpWindows = filterUsageWindowsForModel(httpWindows, provider.driver, model);
+  const filteredHttpWindows = filterUsageWindowsForModel(
+    httpWindows,
+    provider.driver,
+    model,
+    provider.models,
+  );
   return sortUsageWindowsByDuration([...primaryWindows, ...filteredHttpWindows]);
 }

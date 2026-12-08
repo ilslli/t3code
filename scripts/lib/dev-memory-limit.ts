@@ -9,9 +9,9 @@ import * as Schema from "effect/Schema";
 
 const GiB = 1024 ** 3;
 
-/** Half of RAM, at most 16 GiB. A fresh bundled-dev server uses about 7 GiB. */
+/** Half of RAM, clamped to 7-16 GiB so 8 GiB hosts do not kill a healthy dev server. */
 export const defaultDevMemoryLimitBytes = (totalBytes = NodeOS.totalmem()) =>
-  Math.min(16 * GiB, Math.floor(totalBytes / 2));
+  Math.min(16 * GiB, Math.max(7 * GiB, Math.floor(totalBytes / 2)));
 
 export class DevRunnerMemoryLimitError extends Schema.TaggedError<DevRunnerMemoryLimitError>()(
   "DevRunnerMemoryLimitError",

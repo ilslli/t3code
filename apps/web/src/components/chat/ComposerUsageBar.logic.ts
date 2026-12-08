@@ -74,16 +74,18 @@ function deriveContextOccupancyPercent(
 export function deriveComposerContextBarView(
   contextWindow: ContextWindowSnapshot,
   averageCacheHitRate: number | null,
+  formattingLocale: string | undefined,
 ): ComposerContextBarView {
   const usedTokens = Math.max(0, contextWindow.usedTokens);
-  const usedLabel = formatContextWindowTokens(usedTokens);
+  const usedLabel = formatContextWindowTokens(usedTokens, formattingLocale);
   const maxTokens =
     contextWindow.maxTokens != null &&
     Number.isFinite(contextWindow.maxTokens) &&
     contextWindow.maxTokens > 0
       ? contextWindow.maxTokens
       : null;
-  const maxLabel = maxTokens !== null ? formatContextWindowTokens(maxTokens) : null;
+  const maxLabel =
+    maxTokens !== null ? formatContextWindowTokens(maxTokens, formattingLocale) : null;
   const tokenSummary = maxLabel !== null ? `${usedLabel}/${maxLabel}` : usedLabel;
 
   const fillPercent = deriveContextOccupancyPercent(contextWindow, usedTokens, maxTokens);
