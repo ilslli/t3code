@@ -24,38 +24,77 @@ export interface ComposerContextBarView {
   readonly cacheHitPercent: number | null;
 }
 
-export type ComposerContextTooltipRowId =
-  | "context-usage"
-  | "auto-compact"
-  | "compactions"
-  | "cache-hit"
-  | "cache-write"
-  | "cache-expires"
-  | "tokens-input"
-  | "tokens-output"
-  | "tokens-reasoning"
-  | "turns"
-  | "steps"
-  | "subagents"
-  | "duration"
-  | "output-speed"
-  | "model"
-  | "cost";
+export type ComposerContextTone = "normal" | "warning" | "error";
 
-export interface ComposerContextTooltipRow {
-  readonly id: ComposerContextTooltipRowId;
-  readonly label: string;
-  readonly value: string;
-  readonly mono?: boolean;
+export type ComposerCacheExpiryTone = "live" | "expiring" | "expired";
+
+export interface ComposerContextHeroView {
+  readonly title: string;
+  readonly usedTokensLabel: string;
+  readonly maxTokensLabel: string | null;
+  readonly tokenSummary: string;
+  readonly remainingLabel: string | null;
+  readonly fillPercent: number | null;
+  readonly usedPercent: number | null;
+  readonly tone: ComposerContextTone;
+  readonly cachedSegmentPercent: number | null;
+  readonly uncachedSegmentPercent: number | null;
+  readonly cachedLegendLabel: string | null;
+  readonly uncachedLegendLabel: string | null;
+  readonly autoCompactLabel: string | null;
+  readonly autoCompactValue: string | null;
+  readonly autoCompactPercent: number | null;
+  readonly compactionsLabel: string | null;
+  readonly compactionsValue: string | null;
 }
 
-export interface ComposerContextTooltipSection {
-  readonly id: "context" | "cache" | "tokens" | "activity" | "model";
-  readonly rows: ReadonlyArray<ComposerContextTooltipRow>;
+export interface ComposerContextCacheView {
+  readonly hitLabel: string;
+  readonly hitPercentLabel: string | null;
+  readonly hitDetailLabel: string | null;
+  readonly writeLabel: string | null;
+  readonly writeValue: string | null;
+  readonly expiresLabel: string | null;
+  readonly expiresValue: string | null;
+  readonly expiresTone: ComposerCacheExpiryTone | null;
+}
+
+export interface ComposerContextTokenTile {
+  readonly id: "tokens-input" | "tokens-output" | "tokens-reasoning";
+  readonly label: string;
+  readonly value: string;
+}
+
+export interface ComposerContextActivityChip {
+  readonly id: "turns" | "steps" | "subagents";
+  readonly label: string;
+  readonly value: string;
+}
+
+export interface ComposerContextActivityStat {
+  readonly id: "duration" | "output-speed";
+  readonly label: string;
+  readonly value: string;
+}
+
+export interface ComposerContextActivityView {
+  readonly counts: ReadonlyArray<ComposerContextActivityChip>;
+  readonly stats: ReadonlyArray<ComposerContextActivityStat>;
+}
+
+export interface ComposerContextFooterView {
+  readonly modelLabel: string | null;
+  readonly models: string | null;
+  readonly costLabel: string | null;
+  readonly costValue: string | null;
 }
 
 export interface ComposerContextTooltipView {
-  readonly sections: ReadonlyArray<ComposerContextTooltipSection>;
+  readonly hero: ComposerContextHeroView;
+  readonly cache: ComposerContextCacheView | null;
+  readonly tokens: ReadonlyArray<ComposerContextTokenTile>;
+  readonly activity: ComposerContextActivityView | null;
+  readonly footer: ComposerContextFooterView | null;
 }
 
 function deriveContextOccupancyPercent(
@@ -186,6 +225,29 @@ export function formatSessionCost(
   return `${cost.amount.toFixed(digits)} ${currency}`;
 }
 
+export function deriveComposerContextTone(
+  fillPercent: number | null,
+  autoCompactPercent: number | null,
+): ComposerContextTone {
+  if (fillPercent === null || !Number.isFinite(fillPercent)) return "normal";
+  if (fillPercent >= 90 || (autoCompactPercent !== null && fillPercent >= autoCompactPercent)) {
+    return "error";
+  }
+  if (
+    fillPercent >= 80 ||
+    (autoCompactPercent !== null && fillPercent >= Math.max(autoCompactPercent - 10, 75))
+  ) {
+    return "warning";
+  }
+  return "normal";
+}
+
+function deriveRawQuotaRemaining(window: ServerProviderUsageWindow): number {
+  return Number.isFinite(window.usedPercent)
+    ? Math.max(0, Math.min(100, 100 - (window.usedPercent ?? 0)))
+    : 100;
+}
+
 export function deriveComposerContextTooltipView(input: {
   readonly contextWindow: ContextWindowSnapshot;
   readonly averageCacheHitRate: number | null;
@@ -193,10 +255,12 @@ export function deriveComposerContextTooltipView(input: {
   readonly nowMs: number;
   readonly resolve?: MessageResolver | undefined;
   readonly locale?: string | undefined;
+  readonly formattingLocale?: string | undefined;
 }): ComposerContextTooltipView {
   const resolve = input.resolve ?? m;
   const locale = input.locale ?? getActiveLocale();
   const intlLocale = intlLocaleOf(locale);
+  const formattingLocale = input.formattingLocale ?? locale;
   const { contextWindow, sessionMetrics } = input;
 
   const rawUsedTokens = Math.max(0, contextWindow.usedTokens);
@@ -215,90 +279,124 @@ export function deriveComposerContextTooltipView(input: {
   );
   const usedPercent = occupancyPercent !== null ? Math.round(occupancyPercent) : null;
 
-  const sections: Array<ComposerContextTooltipSection> = [];
+  const usedTokensLabel = usedTokens.toLocaleString(intlLocale);
+  const maxTokensLabel = maxTokens !== null ? maxTokens.toLocaleString(intlLocale) : null;
+  const tokenSummary =
+    maxTokensLabel !== null
+      ? `${usedTokensLabel} / ${maxTokensLabel}`
+      : resolve(msg`${{ tokens: usedTokensLabel }} tokens`);
 
-  const contextRows: Array<ComposerContextTooltipRow> = [
-    {
-      id: "context-usage",
-      label: resolve(msg({ context: "context window row label" })`Context`),
-      value:
-        maxTokens !== null
-          ? `${usedTokens.toLocaleString(intlLocale)} / ${maxTokens.toLocaleString(intlLocale)}${
-              usedPercent !== null ? ` (${usedPercent}%)` : ""
-            }`
-          : resolve(msg`${{ tokens: usedTokens.toLocaleString(intlLocale) }} tokens`),
-    },
-  ];
-  const autoCompactThreshold =
-    sessionMetrics?.autoCompactThreshold ?? contextWindow.autoCompactThreshold;
-  if (
-    autoCompactThreshold != null &&
-    Number.isFinite(autoCompactThreshold) &&
-    autoCompactThreshold > 0
-  ) {
-    contextRows.push({
-      id: "auto-compact",
-      label: resolve(msg("Auto-compact")),
-      value: Math.round(autoCompactThreshold).toLocaleString(intlLocale),
-    });
-  }
-  const compactionCount = sessionMetrics?.compactionCount ?? 0;
-  if (compactionCount > 0) {
-    contextRows.push({
-      id: "compactions",
-      label: resolve(msg("Compactions")),
-      value: formatCount(compactionCount, intlLocale),
-    });
-  }
-  sections.push({ id: "context", rows: contextRows });
+  const remainingTokens =
+    rawMaxTokens !== null && rawMaxTokens > rawUsedTokens ? rawMaxTokens - rawUsedTokens : null;
+  const remainingLabel =
+    remainingTokens !== null
+      ? resolve(
+          msg`${{ tokens: formatContextWindowTokens(remainingTokens, formattingLocale) }} left`,
+        )
+      : null;
 
-  const cacheRows: Array<ComposerContextTooltipRow> = [];
   const effectiveCacheHitRate =
     input.averageCacheHitRate ?? sessionMetrics?.averageCacheHitRate ?? null;
-  if (effectiveCacheHitRate !== null && Number.isFinite(effectiveCacheHitRate)) {
-    const pct = Math.round(Math.max(0, Math.min(1, effectiveCacheHitRate)) * 100);
+  const clampedCacheRate =
+    effectiveCacheHitRate !== null && Number.isFinite(effectiveCacheHitRate)
+      ? Math.max(0, Math.min(1, effectiveCacheHitRate))
+      : null;
+  const cachedSegmentPercent = clampedCacheRate !== null ? clampedCacheRate * 100 : null;
+  const uncachedSegmentPercent = cachedSegmentPercent !== null ? 100 - cachedSegmentPercent : null;
+  const cachedPercentRounded =
+    cachedSegmentPercent !== null ? Math.round(cachedSegmentPercent) : null;
+  const uncachedPercentRounded =
+    cachedPercentRounded !== null ? Math.max(0, 100 - cachedPercentRounded) : null;
+
+  const rawAutoCompactThreshold =
+    sessionMetrics?.autoCompactThreshold ?? contextWindow.autoCompactThreshold;
+  const validAutoCompactThreshold =
+    rawAutoCompactThreshold != null &&
+    Number.isFinite(rawAutoCompactThreshold) &&
+    rawAutoCompactThreshold > 0
+      ? rawAutoCompactThreshold
+      : null;
+  const autoCompactPercent =
+    validAutoCompactThreshold !== null && rawMaxTokens !== null
+      ? Math.max(0, Math.min(100, (validAutoCompactThreshold / rawMaxTokens) * 100))
+      : null;
+
+  const compactionCount = sessionMetrics?.compactionCount ?? 0;
+
+  const hero: ComposerContextHeroView = {
+    title: resolve(msg("Context window")),
+    usedTokensLabel,
+    maxTokensLabel,
+    tokenSummary,
+    remainingLabel,
+    fillPercent: occupancyPercent,
+    usedPercent,
+    tone: deriveComposerContextTone(occupancyPercent, autoCompactPercent),
+    cachedSegmentPercent,
+    uncachedSegmentPercent,
+    cachedLegendLabel:
+      cachedPercentRounded !== null
+        ? resolve(msg`Cached ${{ percent: cachedPercentRounded }}%`)
+        : null,
+    uncachedLegendLabel:
+      uncachedPercentRounded !== null
+        ? resolve(msg`Uncached ${{ percent: uncachedPercentRounded }}%`)
+        : null,
+    autoCompactLabel: validAutoCompactThreshold !== null ? resolve(msg("Auto-compact")) : null,
+    autoCompactValue:
+      validAutoCompactThreshold !== null
+        ? formatContextWindowTokens(validAutoCompactThreshold, formattingLocale)
+        : null,
+    autoCompactPercent,
+    compactionsLabel: compactionCount > 0 ? resolve(msg("Compactions")) : null,
+    compactionsValue: compactionCount > 0 ? formatCount(compactionCount, intlLocale) : null,
+  };
+
+  let hitPercentLabel: string | null = null;
+  let hitDetailLabel: string | null = null;
+  if (cachedPercentRounded !== null) {
     const totalCacheInput = sessionMetrics?.totalCacheInputTokens ?? 0;
     const totalCached = sessionMetrics?.totalCachedInputTokens ?? 0;
-    cacheRows.push({
-      id: "cache-hit",
-      label: resolve(msg("Cache hit")),
-      value:
-        totalCacheInput > 0
-          ? `${pct}% (${Math.round(totalCached).toLocaleString(intlLocale)} / ${Math.round(totalCacheInput).toLocaleString(intlLocale)})`
-          : `${pct}%`,
-    });
+    hitPercentLabel = `${cachedPercentRounded}%`;
+    if (totalCacheInput > 0) {
+      hitDetailLabel = `${Math.round(totalCached).toLocaleString(intlLocale)} / ${Math.round(totalCacheInput).toLocaleString(intlLocale)}`;
+    }
   }
+
   const cacheCreationTokens = sessionMetrics?.totalCacheCreationTokens ?? null;
-  if (
-    cacheCreationTokens !== null &&
-    Number.isFinite(cacheCreationTokens) &&
-    cacheCreationTokens > 0
-  ) {
-    cacheRows.push({
-      id: "cache-write",
-      label: resolve(msg("Cache write")),
-      value: formatTokens(cacheCreationTokens),
-    });
-  }
+  const hasCacheWrite =
+    cacheCreationTokens !== null && Number.isFinite(cacheCreationTokens) && cacheCreationTokens > 0;
+
+  let expiresValue: string | null = null;
+  let expiresTone: ComposerCacheExpiryTone | null = null;
   const promptCacheExpiresAt = sessionMetrics?.promptCacheExpiresAt ?? null;
   if (promptCacheExpiresAt !== null) {
     const countdown = formatCacheCountdown(promptCacheExpiresAt, input.nowMs, resolve);
     if (countdown !== null) {
-      cacheRows.push({
-        id: "cache-expires",
-        label: resolve(msg("Cache expires")),
-        value: countdown,
-      });
+      expiresValue = countdown;
+      const remainingMs = Date.parse(promptCacheExpiresAt) - input.nowMs;
+      expiresTone = remainingMs <= 0 ? "expired" : remainingMs <= 60_000 ? "expiring" : "live";
     }
   }
-  if (cacheRows.length > 0) {
-    sections.push({ id: "cache", rows: cacheRows });
-  }
 
-  const tokenRows: Array<ComposerContextTooltipRow> = [];
+  const cache: ComposerContextCacheView | null =
+    hitPercentLabel !== null || hasCacheWrite || expiresValue !== null
+      ? {
+          hitLabel: resolve(msg("Cache hit")),
+          hitPercentLabel,
+          hitDetailLabel,
+          writeLabel: hasCacheWrite ? resolve(msg("Cache write")) : null,
+          writeValue: hasCacheWrite ? formatTokens(cacheCreationTokens) : null,
+          expiresLabel: expiresValue !== null ? resolve(msg("Cache expires")) : null,
+          expiresValue,
+          expiresTone,
+        }
+      : null;
+
+  const tokens: Array<ComposerContextTokenTile> = [];
   const totalInputTokens = sessionMetrics?.totalInputTokens ?? null;
   if (totalInputTokens !== null && Number.isFinite(totalInputTokens) && totalInputTokens > 0) {
-    tokenRows.push({
+    tokens.push({
       id: "tokens-input",
       label: resolve(msg("Input tokens")),
       value: formatTokens(totalInputTokens),
@@ -306,7 +404,7 @@ export function deriveComposerContextTooltipView(input: {
   }
   const totalOutputTokens = sessionMetrics?.totalOutputTokens ?? null;
   if (totalOutputTokens !== null && Number.isFinite(totalOutputTokens) && totalOutputTokens > 0) {
-    tokenRows.push({
+    tokens.push({
       id: "tokens-output",
       label: resolve(msg("Output tokens")),
       value: formatTokens(totalOutputTokens),
@@ -318,20 +416,17 @@ export function deriveComposerContextTooltipView(input: {
     Number.isFinite(totalReasoningTokens) &&
     totalReasoningTokens > 0
   ) {
-    tokenRows.push({
+    tokens.push({
       id: "tokens-reasoning",
       label: resolve(msg("Reasoning")),
       value: formatTokens(totalReasoningTokens),
     });
   }
-  if (tokenRows.length > 0) {
-    sections.push({ id: "tokens", rows: tokenRows });
-  }
 
-  const activityRows: Array<ComposerContextTooltipRow> = [];
+  const activityCounts: Array<ComposerContextActivityChip> = [];
   const turnCount = sessionMetrics?.turnCount ?? 0;
   if (turnCount > 0) {
-    activityRows.push({
+    activityCounts.push({
       id: "turns",
       label: resolve(msg("Turns")),
       value: formatCount(turnCount, intlLocale),
@@ -339,7 +434,7 @@ export function deriveComposerContextTooltipView(input: {
   }
   const stepCount = sessionMetrics?.stepCount ?? 0;
   if (stepCount > 0) {
-    activityRows.push({
+    activityCounts.push({
       id: "steps",
       label: resolve(msg("Steps")),
       value: formatCount(stepCount, intlLocale),
@@ -347,15 +442,17 @@ export function deriveComposerContextTooltipView(input: {
   }
   const subagentCount = sessionMetrics?.subagentCount ?? 0;
   if (subagentCount > 0) {
-    activityRows.push({
+    activityCounts.push({
       id: "subagents",
       label: resolve(msg("Subagents")),
       value: formatCount(subagentCount, intlLocale),
     });
   }
+
+  const activityStats: Array<ComposerContextActivityStat> = [];
   const totalDurationMs = sessionMetrics?.totalDurationMs ?? null;
   if (totalDurationMs !== null && Number.isFinite(totalDurationMs) && totalDurationMs > 0) {
-    activityRows.push({
+    activityStats.push({
       id: "duration",
       label: resolve(msg("Duration")),
       value: formatElapsedDuration(totalDurationMs, resolve),
@@ -367,39 +464,37 @@ export function deriveComposerContextTooltipView(input: {
     Number.isFinite(outputTokensPerSecond) &&
     outputTokensPerSecond > 0
   ) {
-    activityRows.push({
+    activityStats.push({
       id: "output-speed",
       label: resolve(msg("Output speed")),
       value: formatOutputSpeed(outputTokensPerSecond, resolve),
     });
   }
-  if (activityRows.length > 0) {
-    sections.push({ id: "activity", rows: activityRows });
-  }
 
-  const modelRows: Array<ComposerContextTooltipRow> = [];
-  const models = sessionMetrics?.models ?? [];
-  if (models.length > 0) {
-    modelRows.push({
-      id: "model",
-      label: resolve(msg({ context: "model that executed the session" })`Model`),
-      value: models.join(", "),
-      mono: true,
-    });
-  }
+  const activity: ComposerContextActivityView | null =
+    activityCounts.length > 0 || activityStats.length > 0
+      ? { counts: activityCounts, stats: activityStats }
+      : null;
+
+  const modelsList = sessionMetrics?.models ?? [];
+  const models = modelsList.length > 0 ? modelsList.join(", ") : null;
   const cost = sessionMetrics?.cost ?? contextWindow.cost ?? null;
-  if (cost !== null && Number.isFinite(cost.amount) && cost.amount >= 0) {
-    modelRows.push({
-      id: "cost",
-      label: resolve(msg("Cost")),
-      value: formatSessionCost(cost, intlLocale),
-    });
-  }
-  if (modelRows.length > 0) {
-    sections.push({ id: "model", rows: modelRows });
-  }
+  const hasCost = cost !== null && Number.isFinite(cost.amount) && cost.amount >= 0;
 
-  return { sections };
+  const footer: ComposerContextFooterView | null =
+    models !== null || hasCost
+      ? {
+          modelLabel:
+            models !== null
+              ? resolve(msg({ context: "model that executed the session" })`Model`)
+              : null,
+          models,
+          costLabel: hasCost ? resolve(msg("Cost")) : null,
+          costValue: hasCost ? formatSessionCost(cost, intlLocale) : null,
+        }
+      : null;
+
+  return { hero, cache, tokens, activity, footer };
 }
 
 export type ComposerQuotaTone = "healthy" | "warning" | "error";
@@ -417,6 +512,9 @@ export interface ComposerQuotaRingItem {
 
 export interface ComposerQuotaTooltipView {
   readonly label: string;
+  readonly remainingPercent: number;
+  readonly fillPercent: number;
+  readonly tone: ComposerQuotaTone;
   readonly remainingLabel: string;
   readonly resetLine: string | null;
 }
@@ -482,9 +580,7 @@ export function deriveComposerQuotaRingItems(
       }
     }
     const left = remainingPercent(window);
-    const rawRemaining = Number.isFinite(window.usedPercent)
-      ? Math.max(0, Math.min(100, 100 - (window.usedPercent ?? 0)))
-      : 100;
+    const rawRemaining = deriveRawQuotaRemaining(window);
     return {
       key: (idCounts.get(window.id) ?? 0) > 1 ? `${window.id}:${index}` : window.id,
       id: window.id,
@@ -506,6 +602,7 @@ export function deriveComposerQuotaTooltipView(input: {
 }): ComposerQuotaTooltipView {
   const resolve = input.resolve ?? m;
   const remaining = remainingPercent(input.window);
+  const rawRemaining = deriveRawQuotaRemaining(input.window);
   const remainingLabel = resolve(msg`${{ remaining }}% left`);
   const resetsAtMs = input.window.resetsAt ? Date.parse(input.window.resetsAt) : Number.NaN;
 
@@ -529,6 +626,9 @@ export function deriveComposerQuotaTooltipView(input: {
 
   return {
     label: input.window.label,
+    remainingPercent: remaining,
+    fillPercent: rawRemaining,
+    tone: deriveComposerQuotaTone(rawRemaining),
     remainingLabel,
     resetLine,
   };
