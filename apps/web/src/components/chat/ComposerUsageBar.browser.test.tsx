@@ -250,6 +250,7 @@ describe("ComposerUsageBar", () => {
     )!;
     await userEvent.hover(trigger);
 
+    await expect.element(page.getByText("上下文窗口")).toBeVisible();
     await expect.element(page.getByText("自动压缩阈值")).toBeVisible();
     await expect.element(page.getByText("压缩次数")).toBeVisible();
     await expect.element(page.getByText("缓存命中")).toBeVisible();
@@ -320,11 +321,14 @@ describe("ComposerUsageBar", () => {
     )!;
     await userEvent.hover(trigger);
 
-    await expect.element(page.getByText("125,000 / 200,000 (63%)")).toBeVisible();
+    await expect.element(page.getByText("Context window")).toBeVisible();
+    await expect.element(page.getByText("75k left")).toBeVisible();
+    await expect.element(page.getByText("Cached 80%")).toBeVisible();
+    await expect.element(page.getByText("Uncached 20%")).toBeVisible();
     await expect.element(page.getByText("Auto-compact")).toBeVisible();
-    await expect.element(page.getByText("160,000")).toBeVisible();
+    await expect.element(page.getByText("160k")).toBeVisible();
     await expect.element(page.getByText("Compactions")).toBeVisible();
-    await expect.element(page.getByText("80% (40,000 / 50,000)")).toBeVisible();
+    await expect.element(page.getByText("(40,000 / 50,000)")).toBeVisible();
     await expect.element(page.getByText("Cache write")).toBeVisible();
     await expect.element(page.getByText("4.20K")).toBeVisible();
     await expect.element(page.getByText("Cache expires")).toBeVisible();
@@ -343,6 +347,16 @@ describe("ComposerUsageBar", () => {
     await expect.element(page.getByText("75 tok/s")).toBeVisible();
     await expect.element(page.getByText("claude-opus-4-6")).toBeVisible();
     await expect.element(page.getByText("$0.42")).toBeVisible();
+
+    expect(
+      document.querySelector('[data-slot="composer-context-tooltip-tokens"]')?.textContent,
+    ).toBe("125,000 / 200,000");
+    expect(
+      document.querySelector('[data-slot="composer-context-tooltip-percent"]')?.textContent,
+    ).toBe("63%");
+    expect(
+      document.querySelector('[data-slot="composer-context-tooltip-threshold"]'),
+    ).not.toBeNull();
 
     const sections = document.querySelectorAll('[data-slot="composer-context-tooltip-section"]');
     expect(sections.length).toBe(5);
@@ -537,7 +551,13 @@ describe("ComposerUsageBar", () => {
       '[data-slot="composer-context-cache-bar"]',
     )!;
     await userEvent.hover(contextTrigger);
-    await expect.element(page.getByText("18,092 / 475,000 (4%)")).toBeVisible();
+    await expect.element(page.getByText("Context window")).toBeVisible();
+    expect(
+      document.querySelector('[data-slot="composer-context-tooltip-tokens"]')?.textContent,
+    ).toBe("18,092 / 475,000");
+    expect(
+      document.querySelector('[data-slot="composer-context-tooltip-percent"]')?.textContent,
+    ).toBe("4%");
 
     const quotaTrigger = screen.container.querySelector<HTMLElement>(
       '[data-window-id="gemini-5h"]',

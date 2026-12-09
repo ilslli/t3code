@@ -8,6 +8,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { m, type MessageResolver } from "../../i18n/messages";
 import {
   deriveComposerContextBarView,
+  deriveComposerContextTone,
   deriveComposerContextTooltipView,
   deriveComposerQuotaRingItems,
   deriveComposerQuotaTone,
@@ -160,8 +161,20 @@ function sessionMetrics(
   };
 }
 
+describe("deriveComposerContextTone", () => {
+  it("classifies context occupancy tone with and without auto-compact thresholds", () => {
+    expect(deriveComposerContextTone(null, null)).toBe("normal");
+    expect(deriveComposerContextTone(62.5, 80)).toBe("normal");
+    expect(deriveComposerContextTone(75, 80)).toBe("warning");
+    expect(deriveComposerContextTone(80, 80)).toBe("error");
+    expect(deriveComposerContextTone(79.5, null)).toBe("normal");
+    expect(deriveComposerContextTone(80, null)).toBe("warning");
+    expect(deriveComposerContextTone(90, null)).toBe("error");
+  });
+});
+
 describe("deriveComposerContextTooltipView", () => {
-  it("builds all five structured sections when full session metrics are present", () => {
+  it("builds structured hero, cache, token, activity, and footer views when full session metrics are present", () => {
     const view = deriveComposerContextTooltipView({
       contextWindow: snapshot({
         usedTokens: 125_000,
@@ -175,49 +188,59 @@ describe("deriveComposerContextTooltipView", () => {
       locale: "en",
     });
 
-    expect(view.sections).toEqual([
-      {
-        id: "context",
-        rows: [
-          { id: "context-usage", label: "Context", value: "125,000 / 200,000 (63%)" },
-          { id: "auto-compact", label: "Auto-compact", value: "160,000" },
-          { id: "compactions", label: "Compactions", value: "2" },
-        ],
+    expect(view).toEqual({
+      hero: {
+        title: "Context window",
+        usedTokensLabel: "125,000",
+        maxTokensLabel: "200,000",
+        tokenSummary: "125,000 / 200,000",
+        remainingLabel: "75k left",
+        fillPercent: 62.5,
+        usedPercent: 63,
+        tone: "normal",
+        cachedSegmentPercent: 80,
+        uncachedSegmentPercent: 20,
+        cachedLegendLabel: "Cached 80%",
+        uncachedLegendLabel: "Uncached 20%",
+        autoCompactLabel: "Auto-compact",
+        autoCompactValue: "160k",
+        autoCompactPercent: 80,
+        compactionsLabel: "Compactions",
+        compactionsValue: "2",
       },
-      {
-        id: "cache",
-        rows: [
-          { id: "cache-hit", label: "Cache hit", value: "80% (40,000 / 50,000)" },
-          { id: "cache-write", label: "Cache write", value: "4.20K" },
-          { id: "cache-expires", label: "Cache expires", value: "4m 12s" },
-        ],
+      cache: {
+        hitLabel: "Cache hit",
+        hitPercentLabel: "80%",
+        hitDetailLabel: "40,000 / 50,000",
+        writeLabel: "Cache write",
+        writeValue: "4.20K",
+        expiresLabel: "Cache expires",
+        expiresValue: "4m 12s",
+        expiresTone: "live",
       },
-      {
-        id: "tokens",
-        rows: [
-          { id: "tokens-input", label: "Input tokens", value: "50K" },
-          { id: "tokens-output", label: "Output tokens", value: "1.50K" },
-          { id: "tokens-reasoning", label: "Reasoning", value: "450" },
-        ],
-      },
-      {
-        id: "activity",
-        rows: [
+      tokens: [
+        { id: "tokens-input", label: "Input tokens", value: "50K" },
+        { id: "tokens-output", label: "Output tokens", value: "1.50K" },
+        { id: "tokens-reasoning", label: "Reasoning", value: "450" },
+      ],
+      activity: {
+        counts: [
           { id: "turns", label: "Turns", value: "3" },
           { id: "steps", label: "Steps", value: "6" },
           { id: "subagents", label: "Subagents", value: "1" },
+        ],
+        stats: [
           { id: "duration", label: "Duration", value: "2m 5s" },
           { id: "output-speed", label: "Output speed", value: "75 tok/s" },
         ],
       },
-      {
-        id: "model",
-        rows: [
-          { id: "model", label: "Model", value: "claude-opus-4-6", mono: true },
-          { id: "cost", label: "Cost", value: "$0.42" },
-        ],
+      footer: {
+        modelLabel: "Model",
+        models: "claude-opus-4-6",
+        costLabel: "Cost",
+        costValue: "$0.42",
       },
-    ]);
+    });
   });
 
   it("omits empty sections and optional rows with missing or zero values", () => {
@@ -259,12 +282,31 @@ describe("deriveComposerContextTooltipView", () => {
       locale: "en",
     });
 
-    expect(view.sections).toEqual([
-      {
-        id: "context",
-        rows: [{ id: "context-usage", label: "Context", value: "18,400 tokens" }],
+    expect(view).toEqual({
+      hero: {
+        title: "Context window",
+        usedTokensLabel: "18,400",
+        maxTokensLabel: null,
+        tokenSummary: "18,400 tokens",
+        remainingLabel: null,
+        fillPercent: null,
+        usedPercent: null,
+        tone: "normal",
+        cachedSegmentPercent: null,
+        uncachedSegmentPercent: null,
+        cachedLegendLabel: null,
+        uncachedLegendLabel: null,
+        autoCompactLabel: null,
+        autoCompactValue: null,
+        autoCompactPercent: null,
+        compactionsLabel: null,
+        compactionsValue: null,
       },
-    ]);
+      cache: null,
+      tokens: [],
+      activity: null,
+      footer: null,
+    });
   });
 
   it("shows Expired when promptCacheExpiresAt is in the past and formats small and custom currency costs", () => {
@@ -284,22 +326,21 @@ describe("deriveComposerContextTooltipView", () => {
       locale: "en",
     });
 
-    const cacheSection = view.sections.find((section) => section.id === "cache");
-    expect(cacheSection?.rows).toEqual([
-      { id: "cache-hit", label: "Cache hit", value: "0% (0 / 8,000)" },
-      { id: "cache-expires", label: "Cache expires", value: "Expired" },
-    ]);
+    expect(view.cache).toEqual({
+      hitLabel: "Cache hit",
+      hitPercentLabel: "0%",
+      hitDetailLabel: "0 / 8,000",
+      writeLabel: null,
+      writeValue: null,
+      expiresLabel: "Cache expires",
+      expiresValue: "Expired",
+      expiresTone: "expired",
+    });
 
-    const speedRow = view.sections
-      .find((section) => section.id === "activity")
-      ?.rows.find((row) => row.id === "output-speed");
-    expect(speedRow?.value).toBe("42.3 tok/s");
+    const speedStat = view.activity?.stats.find((stat) => stat.id === "output-speed");
+    expect(speedStat?.value).toBe("42.3 tok/s");
 
-    const costRow = view.sections
-      .find((section) => section.id === "model")
-      ?.rows.find((row) => row.id === "cost");
-    expect(costRow?.value).toBe("$0.0042");
-
+    expect(view.footer?.costValue).toBe("$0.0042");
     expect(formatSessionCost({ amount: 1.5, currency: "credits" }, "en")).toBe("1.50 credits");
   });
 
@@ -315,10 +356,8 @@ describe("deriveComposerContextTooltipView", () => {
       resolve: taggedResolve,
       locale: "en",
     });
-    const speedRow = view.sections
-      .find((section) => section.id === "activity")
-      ?.rows.find((row) => row.id === "output-speed");
-    expect(speedRow?.value).toBe("[loc:120 tok/s]");
+    const speedStat = view.activity?.stats.find((stat) => stat.id === "output-speed");
+    expect(speedStat?.value).toBe("[loc:120 tok/s]");
   });
 
   it("matches bar occupancy percentage with tooltip occupancy for fractional token inputs", () => {
@@ -334,9 +373,9 @@ describe("deriveComposerContextTooltipView", () => {
       nowMs: Date.parse("2026-12-03T05:01:00.000Z"),
       locale: "en",
     });
-    const contextRow = tooltip.sections[0]?.rows.find((row) => row.id === "context-usage");
     expect(bar.usedPercent).toBe(50);
-    expect(contextRow?.value).toBe("100 / 201 (50%)");
+    expect(tooltip.hero.usedPercent).toBe(50);
+    expect(tooltip.hero.tokenSummary).toBe("100 / 201");
   });
 });
 
@@ -561,6 +600,9 @@ describe("deriveComposerQuotaTooltipView", () => {
     });
 
     expect(view.label).toBe("Gemini · 5 hours");
+    expect(view.remainingPercent).toBe(94);
+    expect(view.fillPercent).toBe(94);
+    expect(view.tone).toBe("healthy");
     expect(view.remainingLabel).toBe("94% left");
     expect(view.resetLine).toContain("Resets in 2h 15m");
     expect(view.resetLine).toContain("·");
