@@ -52,6 +52,7 @@ function sendInput(
     readonly promptOutsideWindow?: boolean;
     readonly text?: string;
     readonly threadIdle?: boolean;
+    readonly rewound?: boolean;
   } = {},
 ) {
   const source = overrides.source ?? claude;
@@ -109,6 +110,7 @@ function sendInput(
             ? "provider-thread-earlier"
             : "provider-thread-current",
         ),
+        runAttemptId: "attempt-1",
         tokenUsage: {
           usedTokens: overrides.usedTokens ?? 293_611,
           updatedAt: lastTurnAt,
@@ -124,7 +126,7 @@ function sendInput(
         ordinal: 1,
         providerInstanceId: source,
         modelSelection: sourceSelection,
-        status: "completed",
+        status: overrides.rewound === true ? "rolled_back" : "completed",
         startedAt: "2026-10-30T14:20:00.000Z",
         contextHandoffId: null,
       },
@@ -132,6 +134,7 @@ function sendInput(
         ? [{ id: RunId.make("queued-run"), status: "queued", queueHeld: true, startedAt: null }]
         : []),
     ],
+    attempts: [{ id: "attempt-1", runId: RunId.make("run-1") }],
     runtimeRequests: [
       ...(overrides.dismissed === true
         ? [
@@ -203,6 +206,7 @@ describe("compactBeforeSendTokens", () => {
       expected: false,
     },
     { name: "while the thread is working", threadIdle: false, expected: false },
+    { name: "after the turn that filled it was rewound", rewound: true, expected: false },
   ] as const)("$name", ({ name: _name, expected, ...overrides }) => {
     expect(compactBeforeSendTokens(sendInput(overrides as Parameters<typeof sendInput>[0]))).toBe(
       expected ? 293_611 : null,
@@ -806,6 +810,20 @@ describe("deriveActiveProviderThreadSessionMetrics", () => {
       models: ["claude-sonnet-4-6", "claude-opus-4-6"],
       cost: { amount: 0.42, currency: "USD" },
     });
+
+    const afterRewind = deriveActiveProviderThreadSessionMetrics({
+      turns,
+      keptTurns: [{ id: turn2Id }],
+      turnItems,
+      providerThread,
+    });
+    const onlyTurn2 = deriveActiveProviderThreadSessionMetrics({
+      turns: turns.filter((turn) => turn.id === turn2Id),
+      turnItems: turnItems.filter((item) => item.providerTurnId === turn2Id),
+      providerThread,
+    });
+    expect(afterRewind).toEqual(onlyTurn2);
+    expect(afterRewind.turnCount).toBe(1);
 
     expect(
       deriveActiveProviderThreadSessionMetrics({ turns, turnItems, providerThread: null }),
