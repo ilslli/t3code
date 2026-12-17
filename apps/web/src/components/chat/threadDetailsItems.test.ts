@@ -1,79 +1,66 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  isDefaultThreadDetailsOrder,
-  isDefaultThreadDetailsVisibility,
   moveThreadDetailsBlock,
   resolveThreadDetailsOrder,
   resolveThreadDetailsVisibility,
   setThreadDetailsItem,
-  THREAD_DETAILS_BLOCKS,
   THREAD_DETAILS_ITEMS,
 } from "./threadDetailsItems";
 
-const servers = THREAD_DETAILS_ITEMS.find((item) => item.id === "servers")!;
-const tasks = THREAD_DETAILS_ITEMS.find((item) => item.id === "tasks")!;
-
 describe("thread details items", () => {
-  it("excludes retired usage and context items and blocks", () => {
-    const itemIds: ReadonlyArray<string> = THREAD_DETAILS_ITEMS.map((item) => item.id);
-    const blockIds: ReadonlyArray<string> = THREAD_DETAILS_BLOCKS.map((block) => block.id);
-    expect(itemIds).not.toContain("usage");
-    expect(itemIds).not.toContain("context");
-    expect(blockIds).not.toContain("usage");
-    expect(blockIds).not.toContain("context");
-  });
-
-  it("silently ignores legacy usage/context keys and the retired Labs flag when resolving visibility", () => {
+  it.each([
+    {
+      legacy: true,
+      items: { usage: false, repositories: false },
+      usage: false,
+      context: true,
+      gitActions: true,
+    },
+    {
+      legacy: false,
+      items: { usage: true, retired: false, gitActions: false },
+      usage: true,
+      context: false,
+      gitActions: false,
+    },
+  ])("resolves Usage and Context from overrides and the retired Labs flag: %o", (row) => {
     const visibility = resolveThreadDetailsVisibility({
-      threadDetailsItems: { usage: true, context: true, retired: false, tasks: true },
-      threadDetailsUsageEnabled: true,
+      threadDetailsItems: row.items,
+      threadDetailsUsageEnabled: row.legacy,
     });
-    expect("usage" in visibility).toBe(false);
-    expect("context" in visibility).toBe(false);
-    expect("retired" in visibility).toBe(false);
-    expect(visibility.tasks).toBe(true);
+    expect(visibility.usage).toBe(row.usage);
+    expect(visibility.context).toBe(row.context);
     expect(visibility.servers).toBe(true);
-    expect(visibility.machineLoad).toBe(false);
-
-    const legacyOnly = resolveThreadDetailsVisibility({
-      threadDetailsItems: { usage: true, context: false },
-      threadDetailsUsageEnabled: true,
-    });
-    expect(isDefaultThreadDetailsVisibility(legacyOnly)).toBe(true);
+    expect(visibility.gitActions).toBe(row.gitActions);
+    expect(visibility.repositories).toBe(false);
   });
 
-  it("stores only choices that differ from the default and strips retired keys on save", () => {
-    const withLegacy = {
-      threadDetailsItems: { usage: true, context: true, retired: false, servers: false },
-      threadDetailsUsageEnabled: true,
-    };
-    expect(setThreadDetailsItem(withLegacy, tasks, true)).toEqual({
-      servers: false,
-      tasks: true,
-    });
-    expect(setThreadDetailsItem(withLegacy, servers, true)).toEqual({});
-    expect(setThreadDetailsItem(withLegacy, tasks, false)).toEqual({
-      servers: false,
-    });
-  });
+  it.each([{}, { gitActions: false }])(
+    "keeps Repositories where it was when Git actions changes: %o",
+    (items) => {
+      const settings = { threadDetailsItems: items, threadDetailsUsageEnabled: false };
+      const before = resolveThreadDetailsVisibility(settings);
+      const gitActions = THREAD_DETAILS_ITEMS.find((item) => item.id === "gitActions")!;
+      const after = resolveThreadDetailsVisibility({
+        ...settings,
+        threadDetailsItems: setThreadDetailsItem(settings, gitActions, !before.gitActions),
+      });
+      expect(after.gitActions).toBe(!before.gitActions);
+      expect(after.repositories).toBe(before.repositories);
+    },
+  );
 
-  it("orders blocks from the saved list, silently ignoring legacy usage/context and unknown ids", () => {
+  it("orders blocks from the saved list, keeping unknown ids out and missing ones near their default neighbor", () => {
     expect(
       resolveThreadDetailsOrder({
-        threadDetailsOrder: [
-          "usage",
-          "relationships",
-          "context",
-          "retired",
-          "environment",
-          "branch",
-          "relationships",
-        ],
+        threadDetailsOrder: ["relationships", "retired", "environment", "branch", "relationships"],
       }),
     ).toEqual([
       "relationships",
       "tasks",
+      "usage",
+      "context",
       "machineLoad",
       "environment",
       "openIn",
@@ -84,21 +71,16 @@ describe("thread details items", () => {
       "servers",
       "automations",
     ]);
-
-    const legacyOnlyOrder = resolveThreadDetailsOrder({
-      threadDetailsOrder: ["usage", "context"],
-    });
-    expect(isDefaultThreadDetailsOrder(legacyOnlyOrder)).toBe(true);
   });
 
   it("saves an order equal to the default as empty", () => {
     const order = resolveThreadDetailsOrder({ threadDetailsOrder: [] });
-    const moved = moveThreadDetailsBlock(order, "machineLoad", "environment");
-    expect(moved[0]).toBe("machineLoad");
+    const moved = moveThreadDetailsBlock(order, "usage", "environment");
+    expect(moved[0]).toBe("usage");
     expect(
       moveThreadDetailsBlock(
         resolveThreadDetailsOrder({ threadDetailsOrder: moved }),
-        "machineLoad",
+        "usage",
         "tasks",
       ),
     ).toEqual([]);

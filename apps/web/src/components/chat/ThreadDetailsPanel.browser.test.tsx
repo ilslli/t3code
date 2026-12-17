@@ -1,27 +1,29 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   AuthSourceControlWriteScope,
-  DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
   ProjectId,
   ThreadId,
   type AuthSessionState,
-  type ClientSettings,
   type ScopedThreadRef,
+  ThreadIssueLink,
   type ThreadPullRequestLink,
   type VcsRef,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page } from "vite-plus/test/browser";
 
+const decodeIssueLink = Schema.decodeUnknownSync(ThreadIssueLink);
 const SCRATCH_ROOT = "/home/user/.t3/scratch";
 
 const state = vi.hoisted(() => ({
   workspaceRoot: "",
   folder: "",
   pullRequests: [] as unknown[],
+  issues: [] as unknown[],
   configLoaded: true,
   hasServerThread: true,
   statusAtom: null as unknown,
@@ -81,6 +83,7 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
           branch: null,
           runtime: null,
           pullRequests: state.pullRequests,
+          issues: state.issues,
         };
   return {
     ...(await importOriginal()),
@@ -95,7 +98,6 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
             scripts: [],
           }) as never,
     useProjects: (() => []) as never,
-    useThreadShellsForProjectRefs: () => [],
     useQuietThreadShell: threadShell as never,
     readThreadShell: threadShell as never,
     useServerConfigs: (() =>
@@ -175,10 +177,6 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
 
 import { render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
-import {
-  __resetClientSettingsPersistenceForTests,
-  __setClientSettingsForTests,
-} from "../../hooks/useSettings";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { PopoverCreateHandle } from "../ui/popover";
 import { ChatCanvasContext } from "./ChatCanvasContext";
@@ -196,21 +194,18 @@ function setup(input: {
   workspaceRoot: string;
   folder: string;
   pullRequests?: ThreadPullRequestLink[];
+  issues?: ThreadIssueLink[];
   configLoaded?: boolean;
   hasServerThread?: boolean;
   repo?: { currentBranch: string; refs: readonly VcsRef[] };
+  workingTree?: { insertions: number; deletions: number };
   draftId?: DraftId;
-  clientSettings?: Partial<ClientSettings>;
 }) {
-  if (input.clientSettings) {
-    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, ...input.clientSettings });
-  } else {
-    __resetClientSettingsPersistenceForTests();
-  }
   state.configLoaded = input.configLoaded ?? true;
   state.workspaceRoot = input.workspaceRoot;
   state.folder = input.folder;
   state.pullRequests = input.pullRequests ?? [];
+  state.issues = input.issues ?? [];
   state.hasServerThread = input.hasServerThread ?? true;
   state.statusAtom = input.repo
     ? Atom.make(
@@ -219,8 +214,13 @@ function setup(input: {
           hasPrimaryRemote: true,
           isDefaultRef: false,
           refName: input.repo.currentBranch,
-          hasWorkingTreeChanges: false,
-          workingTree: { rootPath: input.workspaceRoot, files: [], insertions: 0, deletions: 0 },
+          hasWorkingTreeChanges: input.workingTree !== undefined,
+          workingTree: {
+            rootPath: input.workspaceRoot,
+            files: [],
+            insertions: input.workingTree?.insertions ?? 0,
+            deletions: input.workingTree?.deletions ?? 0,
+          },
           hasUpstream: false,
           aheadCount: 0,
           behindCount: 0,
@@ -247,7 +247,6 @@ function setup(input: {
     anchor: { current: anchor },
     handle: PopoverCreateHandle(),
     [Symbol.dispose]: () => {
-      __resetClientSettingsPersistenceForTests();
       if (input.draftId) useComposerDraftStore.getState().clearDraftThread(input.draftId);
       anchor.remove();
     },
@@ -339,6 +338,7 @@ function Panel({
         onAddProjectScript={scriptResult}
         onUpdateProjectScript={scriptResult}
         onDeleteProjectScript={scriptResult}
+        usage={{} as never}
         taskList={null}
       />
     </ChatCanvasContext>
@@ -398,34 +398,46 @@ it("updates the draft base branch instead of checking out a previous worktree wh
   });
 });
 
-it("ignores legacy usage and context settings and omits them from the panel and menu", async () => {
+it("names the Changes row's line counts in words for screen readers", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work/repo",
+    folder: "/work/repo",
+    repo: {
+      currentBranch: "feature",
+      refs: [{ name: "feature", current: true, isDefault: false, worktreePath: "/work/repo" }],
+    },
+    workingTree: { insertions: 84, deletions: 2 },
+  });
+
+  await using _screen = await render(<Panel fixture={fixture} isGitRepo />);
+
+  const changes = page.getByRole("button", { name: /^Changes/ });
+  await expect.element(changes).toHaveAccessibleName(/84 additions, 2 deletions/);
+});
+
+it("lists a linked issue when the project root is not a repository", async () => {
   using fixture = setup({
     workspaceRoot: "/work/plain",
     folder: "/work/plain",
-    clientSettings: {
-      threadDetailsUsageEnabled: true,
-      threadDetailsItems: { usage: true, context: true },
-      threadDetailsOrder: ["usage", "context", "environment"],
-    },
+    issues: [
+      decodeIssueLink({
+        tracker: "jira",
+        host: "example.atlassian.net",
+        scope: "PROJ",
+        key: "PROJ-7",
+        projectId: "project",
+        url: "https://example.atlassian.net/browse/PROJ-7",
+        source: "agent",
+        linkedAt: "2026-12-10T00:00:00.000Z",
+        displayKey: "PROJ-7",
+        title: "Linked from a plain folder",
+      }),
+    ],
   });
+
   await using _screen = await render(<Panel fixture={fixture} />);
 
-  const card = page.getByRole("region", { name: "Thread details" });
-  await expect.element(card).toBeVisible();
-  expect(document.querySelector('[data-thread-details-block-id="usage"]')).toBeNull();
-  expect(document.querySelector('[data-thread-details-block-id="context"]')).toBeNull();
-  await expect.element(page.getByRole("region", { name: "Usage limits" })).not.toBeInTheDocument();
   await expect
-    .element(page.getByRole("region", { name: "Context window" }))
-    .not.toBeInTheDocument();
-
-  await userEvent.click(card, { button: "right" });
-  await expect.element(page.getByText("Show in thread details")).toBeVisible();
-  await expect.element(page.getByRole("menuitemcheckbox", { name: "Machine load" })).toBeVisible();
-  await expect
-    .element(page.getByRole("menuitemcheckbox", { name: "Usage limits" }))
-    .not.toBeInTheDocument();
-  await expect
-    .element(page.getByRole("menuitemcheckbox", { name: "Context window" }))
-    .not.toBeInTheDocument();
+    .element(page.getByRole("link", { name: "Issue PROJ-7: Linked from a plain folder" }))
+    .toBeInTheDocument();
 });
