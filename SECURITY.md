@@ -68,8 +68,8 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
    origin, the desktop renderer, or with access to preload or IPC.
 9. **Filesystem writes past the path rules.** A project write landing outside its
    workspace, or a host file write that creates a file or changes a protected
-   one: Git's and T3 Code's own files, `/proc`, `/sys`, `/dev`, and network
-   paths, named directly or through a link. Reads are separate:
+   one: Git's own files, T3 Code's secrets and databases, `/proc`, `/sys`, `/dev`,
+   and network paths, named directly or through a symbolic link. Reads are separate:
    `filesystem:read` intentionally covers the whole OS account.
 
 ## Intended, not vulnerabilities

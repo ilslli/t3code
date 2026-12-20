@@ -21,7 +21,7 @@ Open files from agent file links, the file picker, or the Diff pane to read or e
 
 - Supports syntax-highlighted code/JSON, rendered and raw views for Markdown, HTML, CSV, and TSV, PDF previews, and ZIP browsing. Large files open automatically when the app and environment run on the same machine. If a remote file exceeds the preview download limit, select **Load anyway**.
 - Edits to project files save as you type.
-- Edits to files outside the workspace are written only when you select **Save**. Until then the tab is marked as unsaved, and **Discard changes** goes back to the file on disk. Closing the tab asks whether to save or discard the edit, and T3 Code asks before you reload or quit with unsaved edits. Files that belong to Git or T3 Code, system files under `/proc`, `/sys`, and `/dev`, and files on network paths open read-only.
+- Edits to files outside the workspace are written only when you select **Save**. Until then the tab is marked as unsaved, and **Discard changes** goes back to the file on disk. Closing the tab asks whether to save or discard the edit, and T3 Code asks before you reload or quit with unsaved edits. Git's own files, T3 Code's secrets and databases, system files under `/proc`, `/sys`, and `/dev`, and files on network paths open read-only.
 - To browse files outside the project, choose **Root directory** from the right panel's **+** menu (web and desktop). It shows the machine the environment runs on, not your own device, and its search covers only folders you have opened. A Windows machine starts with its local drives, including USB drives; mapped network drives are not listed.
 
 ## Inline review comments

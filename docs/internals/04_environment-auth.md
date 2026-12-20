@@ -162,8 +162,9 @@ or a folder a worktree links in from outside it).
   [`WorkspaceFileSystem.ts`](../../apps/server/src/workspace/WorkspaceFileSystem.ts).
 - `filesystem.writeFile` takes an absolute path and changes any existing regular file the server's OS
   user can write, inside a project or not. It creates nothing, and it refuses protected paths: Git's
-  and T3 Code's own files, `/proc`, `/sys`, `/dev`, and network paths. Both the requested path and the
-  one it resolves to are checked, and a path that cannot be checked counts as protected; see
+  own files, T3 Code's secrets and databases, `/proc`, `/sys`, `/dev`, and network paths. Both the
+  requested path and the one its symlinks resolve to are checked, and a path that cannot be checked
+  counts as protected. Hard links are not detected, and this RPC cannot create one; see
   [`hostFileWrite.ts`](../../apps/server/src/workspace/hostFileWrite.ts).
 
 So `filesystem:write` alone can change files that other programs run as that user, such as a shell
