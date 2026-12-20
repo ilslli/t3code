@@ -58,7 +58,12 @@ describe("resolveFilePreviewPath", () => {
     expect(relativePath).toBe(expected);
     if (expected === null) {
       expect(
-        shouldShowFileExplorer({ relativePath, explorerOpen: false, attachmentOpen: false }),
+        shouldShowFileExplorer({
+          relativePath,
+          explorerOpen: false,
+          attachmentOpen: false,
+          hostTree: false,
+        }),
       ).toBe(true);
     }
   });
