@@ -154,8 +154,20 @@ credential never falls back to the reusable dev credential.
 
 Projects are organizational boundaries, not filesystem sandboxes. `filesystem:read` permits reading
 any file the server's OS user can read (for example, artifacts an agent writes in a temp directory,
-or a folder a worktree links in from outside it). Writes stay inside the workspace root, symlinks
-included; see [`WorkspaceFileSystem.ts`](../../apps/server/src/workspace/WorkspaceFileSystem.ts).
+or a folder a worktree links in from outside it).
+
+`filesystem:write` covers two writes with different limits:
+
+- `projects.writeFile` stays inside the workspace root, symlinks included, and may create files; see
+  [`WorkspaceFileSystem.ts`](../../apps/server/src/workspace/WorkspaceFileSystem.ts).
+- `filesystem.writeFile` takes an absolute path and changes any existing regular file the server's OS
+  user can write, inside a project or not. It creates nothing, and it refuses protected paths: Git's
+  and T3 Code's own files, `/proc`, `/sys`, `/dev`, and network paths. Both the requested path and the
+  one it resolves to are checked, and a path that cannot be checked counts as protected; see
+  [`hostFileWrite.ts`](../../apps/server/src/workspace/hostFileWrite.ts).
+
+So `filesystem:write` alone can change files that other programs run as that user, such as a shell
+profile. Grant it only to clients trusted with the account.
 
 Signed asset URLs are bearer credentials for a single canonical file, rechecked by device/inode
 identity on serve ([`AssetAccess.ts`](../../apps/server/src/assets/AssetAccess.ts)). They never

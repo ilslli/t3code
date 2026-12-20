@@ -478,7 +478,7 @@ export class ProjectListEntriesError extends Schema.TaggedError<ProjectListEntri
 
 export const ProjectReadFileInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
-  // Workspace-relative or absolute host path; only workspace-relative paths are writable.
+  // Workspace-relative or absolute host path; `projects.writeFile` takes only the former.
   relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
   // Optional files can be absent without failing the read.
   allowMissing: Schema.optional(Schema.Boolean),
@@ -492,7 +492,8 @@ export const ProjectReadFileResult = Schema.Struct({
   truncated: Schema.Boolean,
   // Omitted by older servers; false only for an absent optional file.
   exists: Schema.optional(Schema.Boolean),
-  // True when a link takes a workspace path outside the root, where writes are refused.
+  // True when the file cannot be written by the path it was read by: a link takes a workspace
+  // path outside the root, or a host path is one `filesystem.writeFile` protects.
   readOnly: Schema.optional(Schema.Boolean),
 });
 export type ProjectReadFileResult = typeof ProjectReadFileResult.Type;

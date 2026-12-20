@@ -117,6 +117,9 @@ import {
   FilesystemListRootsError,
   FilesystemListRootsInput,
   FilesystemListRootsResult,
+  FilesystemWriteFileError,
+  FilesystemWriteFileInput,
+  FilesystemWriteFileResult,
 } from "./filesystem.ts";
 import {
   WorkspaceFoldersError,
@@ -536,6 +539,7 @@ export const WS_METHODS = {
 
   filesystemBrowse: "filesystem.browse",
   filesystemListRoots: "filesystem.listRoots",
+  filesystemWriteFile: "filesystem.writeFile",
   workspaceListFolders: "workspace.listFolders",
   workspaceScanFolders: "workspace.scanFolders",
   workspaceTaskFolder: "workspace.taskFolder",
@@ -1867,6 +1871,12 @@ const WsFilesystemListRootsRpc = Rpc.make(WS_METHODS.filesystemListRoots, {
   error: Schema.Union([FilesystemListRootsError, EnvironmentAuthorizationError]),
 });
 
+const WsFilesystemWriteFileRpc = Rpc.make(WS_METHODS.filesystemWriteFile, {
+  payload: FilesystemWriteFileInput,
+  success: FilesystemWriteFileResult,
+  error: Schema.Union([FilesystemWriteFileError, EnvironmentAuthorizationError]),
+});
+
 const WsWorkspaceListFoldersRpc = Rpc.make(WS_METHODS.workspaceListFolders, {
   payload: WorkspaceListFoldersInput,
   success: WorkspaceListFoldersResult,
@@ -2879,6 +2889,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsShellOpenInEditorRpc,
   WsFilesystemBrowseRpc,
   WsFilesystemListRootsRpc,
+  WsFilesystemWriteFileRpc,
   WsWorkspaceListFoldersRpc,
   WsWorkspaceScanFoldersRpc,
   WsWorkspaceTaskFolderRpc,

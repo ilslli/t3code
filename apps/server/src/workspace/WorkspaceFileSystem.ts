@@ -8,6 +8,9 @@ import type {
   FilesystemGetMetadataResult,
   FilesystemListRootsError,
   FilesystemListRootsResult,
+  FilesystemWriteFileError,
+  FilesystemWriteFileInput,
+  FilesystemWriteFileResult,
   ProjectReadFileInput,
   ProjectReadFileResult,
   ProjectWriteFileInput,
@@ -31,9 +34,12 @@ import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
+import { isInGitFolder } from "./gitFolder.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
+import { makeIsProtectedHostPath, makeWriteHostFile } from "./hostFileWrite.ts";
 import { listHostRoots } from "./hostRoots.ts";
 import { realpathWithFallback } from "./realpathWithFallback.ts";
+import { withExistingBom } from "./utf8Bom.ts";
 
 const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
 // Reading a file whose bytes never arrive (macOS evicted it to iCloud and the sync is stalled) holds a
@@ -41,12 +47,6 @@ const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
 // the default four-thread pool to the rest of the server.
 const FILE_READ_LANES = 2;
 const FILE_READ_TIMEOUT = "10 seconds";
-
-// NTFS reaches .git through trailing dots/spaces, stream suffixes and GIT~1; compare uppercased names.
-const isGitMetadataName = (segment: string) => {
-  const name = (segment.split(":")[0] ?? "").replace(/[. ]+$/, "").toUpperCase();
-  return name === ".GIT" || name === "GIT~1";
-};
 
 export class WorkspaceFileSystemOperationError extends Schema.TaggedError<WorkspaceFileSystemOperationError>()(
   "WorkspaceFileSystemOperationError",
@@ -145,12 +145,15 @@ export class WorkspaceFileSystem extends Context.Service<
       | WorkspacePaths.WorkspacePathOutsideRootError
       | KnownWorkspaces.UnknownWorkspaceError
     >;
+    /** Overwrites an existing file anywhere on the host, except a protected one. */
+    readonly writeHostFile: (
+      input: FilesystemWriteFileInput,
+    ) => Effect.Effect<FilesystemWriteFileResult, FilesystemWriteFileError>;
   }
 >()("t3/workspace/WorkspaceFileSystem") {}
 
-const UTF8_BOM = "\uFEFF";
-
-async function startsWithUtf8Bom(filePath: string): Promise<boolean> {
+/** `contents` with the BOM of the file it replaces, or as given when that file cannot be read. */
+async function keepBomOf(filePath: string, contents: string): Promise<string> {
   const handle = await NodeFSP.open(
     filePath,
     // O_NONBLOCK keeps a FIFO with no writer from hanging the save.
@@ -158,12 +161,11 @@ async function startsWithUtf8Bom(filePath: string): Promise<boolean> {
       (NodeFS.constants.O_NOFOLLOW ?? 0) |
       (NodeFS.constants.O_NONBLOCK ?? 0),
   ).catch(() => null);
-  if (!handle) return false;
+  if (!handle) return contents;
   try {
-    const { bytesRead, buffer } = await handle.read(Buffer.alloc(3), 0, 3, 0);
-    return bytesRead === 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf;
+    return await withExistingBom(handle, contents);
   } catch {
-    return false;
+    return contents;
   } finally {
     await handle.close();
   }
@@ -177,6 +179,8 @@ export const make = Effect.gen(function* () {
   const knownWorkspaces = yield* KnownWorkspaces.KnownWorkspaces;
   const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
   const isServerInternalPath = yield* makeIsServerInternalPath;
+  const isProtectedHostPath = yield* makeIsProtectedHostPath;
+  const writeHostFileAt = yield* makeWriteHostFile;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
   const toHostPath = (requestedPath: string) =>
@@ -256,26 +260,6 @@ export const make = Effect.gen(function* () {
     );
   };
 
-  // Reject Git folders, including renamed bare repos whose config/hooks can execute; paths must be normalized.
-  // Stop at linked worktrees' .git files since worktrees can sit inside bare repos.
-  const isInGitFolder = async (absolutePath: string) => {
-    if (absolutePath.split(path.sep).some(isGitMetadataName)) return true;
-    for (let folder = path.dirname(absolutePath); ; folder = path.dirname(folder)) {
-      const [head, commondir, objects, refs, dotGit] = await Promise.all(
-        ["HEAD", "commondir", "objects", "refs", ".git"].map((name) =>
-          NodeFSP.lstat(path.join(folder, name)).catch((error: NodeJS.ErrnoException) => {
-            // Any other failure leaves the folder unknown, so the write is refused.
-            if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
-            throw error;
-          }),
-        ),
-      );
-      // Git recognizes HEAD with commondir or objects/refs as a repository.
-      if (head && (commondir || (objects && refs))) return true;
-      if (dotGit?.isFile() || path.dirname(folder) === folder) return false;
-    }
-  };
-
   /**
    * `filesystem:read` covers the whole OS account, so a workspace-relative path
    * may follow a link out of the root, and an absolute or `~/` path reads a host
@@ -322,7 +306,10 @@ export const make = Effect.gen(function* () {
           () => Effect.succeed(null),
         ),
       );
-      return { relativePath: requestedPath, realTargetPath, outsideRoot: false };
+      const readOnly =
+        realTargetPath !== null &&
+        ((yield* isProtectedHostPath(hostPath)) || (yield* isProtectedHostPath(realTargetPath)));
+      return { relativePath: requestedPath, realTargetPath, readOnly };
     }
 
     const target = yield* workspacePaths.resolveRelativePathWithinRoot({
@@ -350,7 +337,7 @@ export const make = Effect.gen(function* () {
       ),
     );
     if (realWorkspaceRoot === null) {
-      return { relativePath: target.relativePath, realTargetPath: null, outsideRoot: false };
+      return { relativePath: target.relativePath, realTargetPath: null, readOnly: false };
     }
     const resolved = yield* Effect.tryPromise({
       try: async () => {
@@ -405,7 +392,7 @@ export const make = Effect.gen(function* () {
     return {
       relativePath: target.relativePath,
       realTargetPath: resolved.exists ? resolved.realTargetPath : null,
-      outsideRoot,
+      readOnly: outsideRoot,
     };
   });
 
@@ -516,7 +503,7 @@ export const make = Effect.gen(function* () {
             contents,
             byteLength: truncated ? stat.size : offset,
             truncated,
-            ...(target.outsideRoot ? { readOnly: true } : {}),
+            ...(target.readOnly ? { readOnly: true } : {}),
           };
         }),
       (handle) =>
@@ -607,7 +594,7 @@ export const make = Effect.gen(function* () {
     const namedTargetPath = path.join(realWorkspaceRoot, ...segments);
     const inGitFolder = Effect.fn("WorkspaceFileSystem.inGitFolder")((checkedPath: string) =>
       Effect.tryPromise({
-        try: () => isInGitFolder(checkedPath),
+        try: () => isInGitFolder(path, checkedPath),
         catch: (cause) =>
           new WorkspaceFileSystemOperationError({
             workspaceRoot: input.cwd,
@@ -643,12 +630,9 @@ export const make = Effect.gen(function* () {
     const replacesFile = yield* fileSystem
       .exists(realTargetPath)
       .pipe(Effect.orElseSucceed(() => false));
-    // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
-    const keepsBom =
-      replacesFile &&
-      !input.contents.startsWith(UTF8_BOM) &&
-      (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)));
-    const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
+    const contents = replacesFile
+      ? yield* Effect.promise(() => keepBomOf(realTargetPath, input.contents))
+      : input.contents;
 
     yield* fileSystem.makeDirectory(path.dirname(realTargetPath), { recursive: true }).pipe(
       Effect.mapError(
@@ -695,7 +679,12 @@ export const make = Effect.gen(function* () {
   const listRoots: WorkspaceFileSystem["Service"]["listRoots"] = () =>
     listHostRoots().pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 
-  return WorkspaceFileSystem.of({ getMetadata, listRoots, readFile, writeFile });
+  const writeHostFile: WorkspaceFileSystem["Service"]["writeHostFile"] = (input) =>
+    writeHostFileAt(input).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
+
+  return WorkspaceFileSystem.of({ getMetadata, listRoots, readFile, writeFile, writeHostFile });
 });
 
 export const layer = Layer.effect(WorkspaceFileSystem, make);

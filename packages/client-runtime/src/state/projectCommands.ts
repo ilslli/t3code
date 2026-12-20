@@ -31,7 +31,7 @@ import {
 import { createProject, deleteProject, updateProject } from "../operations/commands.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createFileMetadataAtoms } from "./fileMetadata.ts";
-import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import { hostFilePathKey, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 
 export type {
   CreateProjectInput,
@@ -264,6 +264,23 @@ export function createProjectEnvironmentAtoms<R, E>(
           for (const path of writtenFilePaths(input, result))
             fileMetadata.refreshPath(environmentId, path, registry);
         }),
+    }),
+    /** Overwrites a file outside the workspace, for servers with the `hostFiles` capability. */
+    writeHostFile: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:filesystem:write-file",
+      tag: WS_METHODS.filesystemWriteFile,
+      scheduler: fileScheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, hostFilePathKey(input.path)]),
+      },
+      execute: (input) =>
+        requestGuarded(WS_METHODS.filesystemWriteFile, input).pipe(
+          Effect.tap(() => fileMetadata.invalidate(input.path)),
+        ),
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.sync(() => fileMetadata.refreshPath(environmentId, input.path, registry)),
     }),
   };
 }
