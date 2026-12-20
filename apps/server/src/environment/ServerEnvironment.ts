@@ -29,7 +29,6 @@ import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { isSpeechPlatformSupported } from "../speech/platform.ts";
-import { canListHostRoots } from "../workspace/hostRoots.ts";
 import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
 import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";
 
@@ -237,7 +236,7 @@ export const make = Effect.gen(function* () {
       linkedThreadRefreshes: true,
       issueLinkedThreads: true,
       issueTrackerAccounts: true,
-      ...(canListHostRoots(hostPlatform) ? { hostFiles: true } : {}),
+      hostFiles: true,
       sideChats: true,
       vcsBranchStatus: true,
       inlineMessageContext: true,

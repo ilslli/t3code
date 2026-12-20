@@ -1,10 +1,12 @@
 import { EnvironmentId, type ProjectEntry } from "@t3tools/contracts";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { COMPOSER_MENTION_DRAG_TYPE } from "~/components/chat/composerMentionDrag";
 import { render } from "../../../test/render";
 import FileBrowserPanel from "./FileBrowserPanel";
+import HostFilesPanel from "./HostFilesPanel";
 
 const entries: readonly ProjectEntry[] = [
   { path: "src", kind: "directory" },
@@ -18,6 +20,7 @@ const directory: {
   revalidate: (directoryPath: string) => void;
   ready: boolean;
   error: null;
+  unreadablePath: null;
   isPending: boolean;
   loadingDirectories: ReadonlySet<string>;
 } = {
@@ -27,6 +30,7 @@ const directory: {
   revalidate: () => {},
   ready: true,
   error: null,
+  unreadablePath: null,
   isPending: false,
   loadingDirectories,
 };
@@ -46,6 +50,22 @@ vi.mock("~/fileContextMenu", () => ({
 const downloadFile = vi.fn();
 vi.mock("./useFileDownload", () => ({ useFileDownload: () => downloadFile }));
 vi.mock("~/hooks/useWorkspaceMutationRefresh", () => ({ useWorkspaceMutationRefresh: () => {} }));
+
+interface HostRootsQuery {
+  readonly data: { readonly roots: ReadonlyArray<{ path: string; label?: string }> } | null;
+  readonly error: string | null;
+  readonly isPending: boolean;
+}
+const hostRoots = { query: { data: null, error: null, isPending: true } as HostRootsQuery };
+const refreshHostRoots = vi.fn();
+vi.mock("~/components/chat/hostFilesSurface", () => ({ useHostFilesSupported: () => true }));
+vi.mock("~/state/filesystem", () => ({
+  filesystemEnvironment: { listRoots: () => null },
+  useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
+}));
+vi.mock("~/state/query", () => ({
+  useEnvironmentQuery: () => ({ ...hostRoots.query, refresh: refreshHostRoots }),
+}));
 
 function findTreeRow(path: string): HTMLElement | null {
   for (const host of document.querySelectorAll("*")) {
@@ -161,5 +181,48 @@ describe("FileBrowserPanel", () => {
     await vi.waitFor(() => expect(findTreeRow("src/generated-0000.ts")).not.toBeNull());
     expect(findTreeRow("lib/generated-existing.ts")).not.toBeNull();
     await expect.element(search).toHaveValue("generated-");
+  });
+
+  it("goes from a Windows host's drives into one and back, and skips the list for /", async () => {
+    const onOpenFile = vi.fn();
+    // Renders again only for new props, so each answer comes with another mutation id.
+    const Panel = (props: { answer: string }) => {
+      const [rootPath, setRootPath] = useState<string | null>(null);
+      return (
+        <HostFilesPanel
+          environmentId={EnvironmentId.make("env-windows")}
+          workspaceMutationId={props.answer}
+          rootPath={rootPath ?? undefined}
+          onOpenRoot={setRootPath}
+          onOpenFile={onOpenFile}
+        />
+      );
+    };
+    hostRoots.query = { data: null, error: "No drives.", isPending: false };
+    await using screen = await render(<Panel answer="failed" />);
+    await userEvent.click(page.getByRole("button", { name: "Try again" }));
+    expect(refreshHostRoots).toHaveBeenCalledTimes(1);
+
+    hostRoots.query = { data: null, error: "No drives.", isPending: true };
+    await screen.rerender(<Panel answer="retrying" />);
+    await expect.element(page.getByText("Loading files…")).toBeVisible();
+
+    const roots = [{ path: "C:\\", label: "Windows" }, { path: "D:\\" }];
+    hostRoots.query = { data: { roots }, error: null, isPending: false };
+    await screen.rerender(<Panel answer="drives" />);
+    await expect.element(page.getByRole("button", { name: "C:\\ Windows" })).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "D:\\" }));
+    await vi.waitFor(() => expect(findTreeRow("README.md")).not.toBeNull());
+    findTreeRow("README.md")!.click();
+    await vi.waitFor(() =>
+      expect(onOpenFile).toHaveBeenCalledWith("D:\\README.md", "preview", "host-files"),
+    );
+    await userEvent.click(page.getByRole("button", { name: "D:\\ Back to drives" }));
+    await expect.element(page.getByRole("heading", { name: "Drives" })).toBeVisible();
+
+    hostRoots.query = { data: { roots: [{ path: "/" }] }, error: null, isPending: false };
+    await screen.rerender(<Panel answer="posix" />);
+    await vi.waitFor(() => expect(findTreeRow("README.md")).not.toBeNull());
+    expect(page.getByRole("button", { name: /Back to drives/ }).elements()).toHaveLength(0);
   });
 });

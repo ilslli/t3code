@@ -323,6 +323,10 @@ export function RightPanelSurfaceContent(props: {
             key={props.environmentId}
             environmentId={props.environmentId}
             workspaceMutationId={props.workspaceMutationId}
+            rootPath={surface.rootPath}
+            onOpenRoot={(rootPath) =>
+              useRightPanelStore.getState().openHostRoot(threadRef, rootPath)
+            }
             onOpenFile={props.files.onOpenFile}
           />
         </Suspense>

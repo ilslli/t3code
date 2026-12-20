@@ -2276,6 +2276,9 @@ function FilePreviewPanelContent({
                   environmentId={environmentId}
                   workspaceMutationId={workspaceMutationId}
                   onOpenFile={onOpenFile}
+                  onOpenRoot={(rootPath) =>
+                    useRightPanelStore.getState().openHostRoot(threadRef, rootPath)
+                  }
                   openFile={{
                     path: hostTreePath,
                     revealId: revealRequestId,

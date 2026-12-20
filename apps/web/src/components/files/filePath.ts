@@ -1,5 +1,5 @@
 import type { ProjectEntry } from "@t3tools/contracts";
-import { isWindowsAbsolutePath, isHostPath } from "@t3tools/shared/path";
+import { isHostPath, isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
 
 export interface FileBreadcrumb {
   label: string;
@@ -12,9 +12,11 @@ export interface FileBreadcrumbChild extends ProjectEntry {
   label: string;
 }
 
-/** Null where paths alone do not name a root level: below a Windows drive or the home folder. */
+/** Null below a network share or the home folder, which the Root directory tab does not list. */
 function hostRootBreadcrumb(hostPath: string): FileBreadcrumb | null {
-  return hostPath.startsWith("/") ? { label: "/", path: "/", kind: "host-root" } : null;
+  // The list of a Windows host's drives has no path, so `\` stands for it.
+  const path = hostPath.startsWith("/") ? "/" : isWindowsDrivePath(hostPath) ? "\\" : null;
+  return path === null ? null : { label: path, path, kind: "host-root" };
 }
 
 export function fileBreadcrumbs(projectName: string, relativePath: string): FileBreadcrumb[] {
@@ -70,8 +72,10 @@ export function trailChildOf(folder: string, trail: string): string | null {
 }
 
 export function joinHostPath(folder: string, relativePath: string): string {
-  const separator = isWindowsAbsolutePath(folder) ? "\\" : "/";
-  const base = folder.endsWith(separator) ? folder : `${folder}${separator}`;
+  const windowsPath = isWindowsAbsolutePath(folder);
+  const separator = windowsPath ? "\\" : "/";
+  const endsInSeparator = folder.endsWith(separator) || (windowsPath && folder.endsWith("/"));
+  const base = endsInSeparator ? folder : `${folder}${separator}`;
   return base + relativePath.split("/").join(separator);
 }
 

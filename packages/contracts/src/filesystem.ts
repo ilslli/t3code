@@ -95,7 +95,7 @@ export const FilesystemListRootsInput = Schema.Struct({});
 export type FilesystemListRootsInput = typeof FilesystemListRootsInput.Type;
 
 export const FilesystemRoot = Schema.Struct({
-  /** Absolute host path in the server's own spelling, such as `/`. */
+  /** Absolute host path in the server's own spelling, such as `/` or `C:\`. */
   path: NonBlankString,
   label: Schema.optionalKey(TrimmedNonEmptyString),
 });

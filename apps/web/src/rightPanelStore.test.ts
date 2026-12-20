@@ -631,6 +631,33 @@ describe("rightPanelStore", () => {
     expect(origins()[0]).toEqual(["file:/etc/nginx/nginx.conf", undefined]);
   });
 
+  it("stays on the Windows drive it was left on until the drives are asked for", async () => {
+    const store = useRightPanelStore.getState();
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    const root = () => state().surfaces.find((surface) => surface.id === "host-files");
+    store.open(refA, "host-files");
+    store.openHostRoot(refA, "D:\\");
+    openFileTab(refA, "D:\\logs\\app.log", "C:\\repo", "kept", "host-files");
+    openFileTab(refA, "c:/Repo/src\\app.ts", "C:\\repo", "kept", "host-files");
+    expect(state().activeSurfaceId).toBe("file:src/app.ts");
+    await reloadRightPanelStore();
+    store.open(refA, "host-files");
+    expect(root()).toEqual({ id: "host-files", kind: "host-files", rootPath: "D:\\" });
+
+    const trail = "D:\\logs\\app.log";
+    store.navigateFolder(refA, `file:${trail}`, "D:\\", trail, true);
+    expect(state().activeSurfaceId).toBe("file:D:\\");
+    store.navigateFolder(refA, "file:D:\\", null, trail);
+    expect(state().activeSurfaceId).toBe("host-files");
+    expect(root()).toEqual({ id: "host-files", kind: "host-files" });
+
+    store.closeSurface(refA, "host-files");
+    store.openHostRoot(refA, "C:\\");
+    expect(root()).toMatchObject({ rootPath: "C:\\" });
+    expect(state().activeSurfaceId).toBe("host-files");
+  });
+
   it("reuses a file preview while preserving files opened permanently", () => {
     const store = useRightPanelStore.getState();
     const state = () =>

@@ -33,6 +33,7 @@ import * as WorkspacePaths from "./WorkspacePaths.ts";
 import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
 import { listHostRoots } from "./hostRoots.ts";
+import { realpathWithFallback } from "./realpathWithFallback.ts";
 
 const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
 // Reading a file whose bytes never arrive (macOS evicted it to iCloud and the sync is stalled) holds a
@@ -46,16 +47,6 @@ const isGitMetadataName = (segment: string) => {
   const name = (segment.split(":")[0] ?? "").replace(/[. ]+$/, "").toUpperCase();
   return name === ".GIT" || name === "GIT~1";
 };
-
-// Windows' native realpath fails with UNKNOWN on some FUSE drives (rclone over WinFsp)
-// whose files open fine; Node's JS realpath walks the path with lstat and resolves them.
-const realpathWithFallback = (target: string) =>
-  NodeFSP.realpath(target).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT" || error.code === "ENOTDIR") throw error;
-    return new Promise<string>((resolve, reject) =>
-      NodeFS.realpath(target, (cause, resolved) => (cause ? reject(cause) : resolve(resolved))),
-    );
-  });
 
 export class WorkspaceFileSystemOperationError extends Schema.TaggedError<WorkspaceFileSystemOperationError>()(
   "WorkspaceFileSystemOperationError",
@@ -701,7 +692,10 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath };
   });
 
-  return WorkspaceFileSystem.of({ getMetadata, listRoots: listHostRoots, readFile, writeFile });
+  const listRoots: WorkspaceFileSystem["Service"]["listRoots"] = () =>
+    listHostRoots().pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+
+  return WorkspaceFileSystem.of({ getMetadata, listRoots, readFile, writeFile });
 });
 
 export const layer = Layer.effect(WorkspaceFileSystem, make);

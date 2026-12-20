@@ -6,9 +6,14 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, describe, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
+import { ChildProcessSpawner } from "effect/process";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
@@ -145,17 +150,77 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
   });
 
   describe("listRoots", () => {
-    it.effect("starts at / on a POSIX host and never offers / on Windows", () =>
+    /** Windows PowerShell answering with `stdout`, or never when it is null. */
+    const windowsHost = (stdout: string | null, scripts: Array<string> = []) =>
+      WorkspaceFileSystem.make.pipe(
+        Effect.map((service) =>
+          service.listRoots().pipe(Effect.provideService(HostProcess.Platform, "win32")),
+        ),
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make((command) => {
+            if (command._tag === "StandardCommand") scripts.push(String(command.args.at(-1)));
+            if (stdout === null) return Effect.never;
+            const output = Stream.make(new TextEncoder().encode(stdout));
+            return Effect.succeed(
+              ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(1),
+                exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+                exitStatus: Effect.succeed({
+                  _tag: "Exited",
+                  code: ChildProcessSpawner.ExitCode(0),
+                }),
+                isRunning: Effect.succeed(false),
+                kill: () => Effect.void,
+                unref: Effect.succeed(Effect.void),
+                stdin: Sink.drain,
+                stdout: output,
+                stderr: Stream.empty,
+                all: output,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+              }),
+            );
+          }),
+        ),
+        Effect.provide(layerKnownWorkspacesTest),
+        Effect.flatten,
+      );
+
+    it.effect("starts at / on a POSIX host", () =>
       Effect.gen(function* () {
         const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         expect(
           yield* service.listRoots().pipe(Effect.provideService(HostProcess.Platform, "linux")),
         ).toEqual({ roots: [{ path: "/" }] });
-        const error = yield* service
-          .listRoots()
-          .pipe(Effect.provideService(HostProcess.Platform, "win32"), Effect.flip);
-        expect(error._tag).toBe("FilesystemListRootsError");
       }),
+    );
+
+    it.effect("lists the local drives of a Windows host with their volume labels", () =>
+      Effect.gen(function* () {
+        const scripts: Array<string> = [];
+        expect(yield* windowsHost("C:\\\tWindows\r\nD:\\\t\r\ne:\\\t 数据 \r\n", scripts)).toEqual({
+          roots: [
+            { path: "C:\\", label: "Windows" },
+            { path: "D:\\" },
+            { path: "E:\\", label: "数据" },
+          ],
+        });
+        // Asking a mapped drive whether it is ready signs in to its share, or hangs on a lost one.
+        const [byType, ready] = (scripts[0] ?? "").split("$_.IsReady");
+        expect(byType?.match(/(?<=DriveType -eq ')\w+/g)).toEqual(["Fixed", "Removable"]);
+        expect(ready).toBeDefined();
+      }),
+    );
+
+    it.effect("fails rather than showing a Windows host without drives", () =>
+      Effect.gen(function* () {
+        const empty = yield* windowsHost("\r\n").pipe(Effect.flip);
+        expect(empty._tag).toBe("FilesystemListRootsError");
+        const hung = yield* Effect.forkChild(windowsHost(null).pipe(Effect.flip));
+        yield* TestClock.adjust("15 seconds");
+        expect((yield* Fiber.join(hung))._tag).toBe("FilesystemListRootsError");
+      }).pipe(Effect.provide(TestClock.layer())),
     );
   });
 

@@ -74,7 +74,12 @@ export type RightPanelSurface =
       folderTrail?: string;
     }
   /** The server host's whole file system; stays open beside the files opened from it. */
-  | { id: "host-files"; kind: "host-files" }
+  | {
+      id: "host-files";
+      kind: "host-files";
+      /** The drive shown on a host with several roots; absent while it lists them. */
+      rootPath?: string;
+    }
   | {
       id: `file:${string}` | `attachment:${string}`;
       kind: "file";
@@ -237,6 +242,8 @@ interface RightPanelStoreState {
     tabMode?: FileTabMode,
     openedFrom?: FileOrigin,
   ) => void;
+  /** Opens the root directory on one of the host's drives, or on the list of them for null. */
+  openHostRoot: (ref: ScopedThreadRef, rootPath: string | null) => void;
   keepFile: (ref: ScopedThreadRef, relativePath: string) => void;
   /** Moves in place; "" opens the root explorer, null the host's root directory. folderTrail keeps the return path; keepSource opens beside the source. */
   navigateFolder: (
@@ -358,7 +365,7 @@ const singletonSurface = (
     case "files":
       return { id: "files", kind };
     case "host-files":
-      return { id: "host-files", kind };
+      return hostFilesSurface(null);
     case "pull-requests":
       return { id: "pull-requests", kind };
     case "subagents":
@@ -367,6 +374,12 @@ const singletonSurface = (
       return { id: "device", kind };
   }
 };
+
+const hostFilesSurface = (rootPath: string | null): RightPanelSurface => ({
+  id: "host-files",
+  kind: "host-files",
+  ...(rootPath === null ? {} : { rootPath }),
+});
 
 const browserSurface = (tabId: string | null): RightPanelSurface =>
   tabId
@@ -787,6 +800,13 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                     ) {
                       const { folderTrail: _invalid, ...rest } = surface;
                       surface = rest;
+                    }
+                    if (surface.kind === "host-files") {
+                      return [
+                        hostFilesSurface(
+                          typeof surface.rootPath === "string" ? surface.rootPath : null,
+                        ),
+                      ];
                     }
                     if (surface.kind === "file") {
                       const revealLine =
@@ -1325,6 +1345,21 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             };
           }),
         ),
+      openHostRoot: (ref, rootPath) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const target = hostFilesSurface(rootPath);
+            return upsertSurface(
+              {
+                ...current,
+                surfaces: current.surfaces.map((surface) =>
+                  surface.id === target.id ? target : surface,
+                ),
+              },
+              target,
+            );
+          }),
+        ),
       keepFile: (ref, requestedPath) =>
         set((state) => {
           const threadKey = scopedThreadKey(rightPanelHostRef(ref));
@@ -1352,7 +1387,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             const trail = folderTrail === relativePath ? {} : { folderTrail };
             const target: RightPanelSurface =
               relativePath === null
-                ? singletonSurface("host-files")
+                ? hostFilesSurface(null)
                 : relativePath === ""
                   ? { ...singletonSurface("files"), ...trail }
                   : { ...fileSurface(relativePath, null, 1, undefined, openedFrom), ...trail };
@@ -1364,6 +1399,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 const kept = keepSource ? [source] : [];
                 return existing ? kept : [...kept, target];
               }
+              if (surface.id === "host-files" && surface.id === target.id) return [target];
               return !existing &&
                 target.kind === "file" &&
                 target.openedFrom === undefined &&

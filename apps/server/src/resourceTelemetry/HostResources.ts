@@ -12,7 +12,6 @@ import type {
 import { CALM_HOST_PRESSURE, HOST_PRESSURE_KINDS, ThreadId } from "@t3tools/contracts";
 import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -30,6 +29,7 @@ import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as Config from "../config.ts";
+import { listWindowsDrives } from "../workspace/windowsDrives.ts";
 import * as NativeTelemetryClient from "./NativeTelemetryClient.ts";
 
 export class HostResources extends Context.Service<
@@ -576,34 +576,6 @@ export function parseDarwinMounts(
 
 const windowsDriveLetter = (path: string) => /^([A-Za-z]):/.exec(path.trim())?.[1]?.toUpperCase();
 
-/** Local fixed drives from PowerShell `[System.IO.DriveInfo]::GetDrives()` TSV output. */
-function parseWindowsDrives(
-  output: string,
-  t3Dirs: ReadonlyArray<string>,
-): ReadonlyArray<DiscoveredMount> {
-  const t3Letters = new Set<string>();
-  for (const dir of t3Dirs) {
-    const letter = windowsDriveLetter(dir);
-    if (letter) t3Letters.add(letter);
-  }
-  const kept = new Map<string, DiscoveredMount>();
-  for (const rawLine of output.split(/\r?\n/)) {
-    if (!rawLine.trim()) continue;
-    const tab = rawLine.indexOf("\t");
-    const rawMount = (tab === -1 ? rawLine : rawLine.slice(0, tab)).trim();
-    const rawLabel = tab === -1 ? "" : rawLine.slice(tab + 1).trim();
-    if (!/^[A-Za-z]:\\?$/.test(rawMount)) continue;
-    const letter = rawMount[0]!.toUpperCase();
-    if (kept.has(letter)) continue;
-    kept.set(letter, {
-      mount: `${letter}:\\`,
-      ...(rawLabel ? { label: rawLabel } : {}),
-      isT3Storage: t3Letters.has(letter),
-    });
-  }
-  return [...kept.values()];
-}
-
 function cgroupNumber(text: string, pattern: RegExp): number | null {
   const value = pattern.exec(text)?.[1];
   return value === undefined ? null : Number(value);
@@ -832,25 +804,17 @@ const make = Effect.fn("makeHostResources")(function* () {
       return parseDarwinMounts(output, resolvedDirs);
     }
     if (platform === "win32") {
-      const output = yield* spawner
-        .string(
-          ChildProcess.make(
-            windowsPowerShellPath(hostEnv),
-            [
-              "-NoProfile",
-              "-NonInteractive",
-              "-Command",
-              "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); [System.IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady } | ForEach-Object { \"$($_.Name)`t$($_.VolumeLabel)\" }",
-            ],
-            { stdin: "ignore", stderr: "ignore" },
-          ),
-        )
-        .pipe(
-          // Windows PowerShell often needs several seconds to cold-start.
-          Effect.timeout("15 seconds"),
-          Effect.orElseSucceed(() => ""),
-        );
-      return parseWindowsDrives(output, resolvedDirs);
+      const drives = yield* listWindowsDrives(["Fixed"]).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(HostProcess.Environment, hostEnv),
+        Effect.orElseSucceed(() => []),
+      );
+      const t3Letters = new Set(resolvedDirs.map(windowsDriveLetter));
+      return drives.map(({ path, ...drive }) => ({
+        mount: path,
+        ...drive,
+        isT3Storage: t3Letters.has(windowsDriveLetter(path)),
+      }));
     }
     return [] as ReadonlyArray<DiscoveredMount>;
   });

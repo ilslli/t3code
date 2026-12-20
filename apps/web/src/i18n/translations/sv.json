@@ -23300,5 +23300,8 @@
   "e04f13145dc71ca0": "Steg",
   "e1cac7d66b715d7d": "Utdatatoken",
   "f39cb9c5e2ccae9a": ["Återställs strax · ", ["time"]],
-  "f8c03d0a639a0374": [["minutes"], " min"]
+  "f8c03d0a639a0374": [["minutes"], " min"],
+  "feb5987e3b4d33e9": "Enheter",
+  "b94d62fba6d5ce16": "Uppdatera enheter",
+  "eb766d2abe26e711": "Tillbaka till enheterna"
 }

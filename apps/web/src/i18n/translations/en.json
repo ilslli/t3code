@@ -23159,5 +23159,8 @@
   "e04f13145dc71ca0": "Steps",
   "e1cac7d66b715d7d": "Output tokens",
   "f39cb9c5e2ccae9a": ["Resets momentarily · ", ["time"]],
-  "f8c03d0a639a0374": [["minutes"], "m"]
+  "f8c03d0a639a0374": [["minutes"], "m"],
+  "feb5987e3b4d33e9": "Drives",
+  "b94d62fba6d5ce16": "Refresh drives",
+  "eb766d2abe26e711": "Back to drives"
 }

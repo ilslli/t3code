@@ -153,6 +153,10 @@ export async function reopenClosedView(
       }
       break;
     }
+    case "host-files":
+      if (typeof surface.rootPath === "string") panels.openHostRoot(ref, surface.rootPath);
+      else panels.open(ref, "host-files");
+      break;
     case "device":
       if (surface.target) {
         panels.openDevice(ref, surface.target);
