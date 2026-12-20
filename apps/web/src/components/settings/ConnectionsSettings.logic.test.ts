@@ -4,6 +4,7 @@ import {
   resolveCurrentOriginPairingUrl,
   selectQrEndpointOption,
   togglePairingScopeSelection,
+  wslChangeMayRestartApp,
 } from "./ConnectionsSettings.logic";
 
 describe("togglePairingScopeSelection", () => {
@@ -84,4 +85,19 @@ describe("isServerNetworkAccessible", () => {
   ] as const)("$authPolicy with $directEndpoints.length endpoints", (row) => {
     expect(isServerNetworkAccessible(row)).toBe(row.expected);
   });
+});
+
+describe("wslChangeMayRestartApp", () => {
+  it.each([
+    { change: { kind: "disable", wasWslOnly: true }, wslOnly: true, restarts: true },
+    { change: { kind: "disable", wasWslOnly: false }, wslOnly: false, restarts: false },
+    { change: { kind: "distro", nextDistro: "Debian" }, wslOnly: true, restarts: true },
+    { change: { kind: "distro", nextDistro: "Debian" }, wslOnly: false, restarts: false },
+    { change: { kind: "enable", nextDistro: null }, wslOnly: false, restarts: true },
+    { change: { kind: "wsl-only", nextValue: false }, wslOnly: true, restarts: true },
+  ] as const)(
+    "$change.kind with the Windows backend off: $wslOnly",
+    ({ change, wslOnly, restarts }) =>
+      expect(wslChangeMayRestartApp(change, wslOnly)).toBe(restarts),
+  );
 });

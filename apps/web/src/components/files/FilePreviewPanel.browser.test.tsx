@@ -214,6 +214,7 @@ import { toastManager } from "~/components/ui/toast";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
+import { UnsavedFilesRestartWarning } from "../settings/UnsavedFilesRestartWarning";
 import FilePreviewPanel from "./FilePreviewPanel";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
@@ -790,8 +791,17 @@ describe("host file saves", () => {
       window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
 
     onDisk("const server = 1;\n");
-    await using screen = await render(inApp(filePreview(path)));
+    await using screen = await render(
+      inApp(
+        <>
+          <UnsavedFilesRestartWarning />
+          {filePreview(path)}
+        </>,
+      ),
+    );
     await vi.waitFor(() => expect(editor()?.isContentEditable).toBe(true));
+    const restartWarning = screen.getByText(/^Unsaved changes to files outside your projects/);
+    await expect.element(restartWarning).not.toBeInTheDocument();
     expect(pageWouldUnload()).toBe(true);
     await userEvent.click(editor()!);
     await userEvent.keyboard("edited ");
@@ -799,6 +809,7 @@ describe("host file saves", () => {
     const discard = screen.getByRole("button", { name: "Discard changes" });
     await expect.element(discard).toBeVisible();
     expect(pageWouldUnload(), "a reload would lose the edit").toBe(false);
+    await expect.element(restartWarning).toBeVisible();
 
     onDisk("const server = 2;\n");
     const readsBefore = state.diskReads;
@@ -808,6 +819,7 @@ describe("host file saves", () => {
     await vi.waitFor(() => expect(editor()?.textContent).toContain("const server = 2"));
     expect(editor()?.textContent).not.toContain("edited");
     expect(pageWouldUnload()).toBe(true);
+    await expect.element(restartWarning).not.toBeInTheDocument();
 
     editor()!.focus();
     await userEvent.keyboard(

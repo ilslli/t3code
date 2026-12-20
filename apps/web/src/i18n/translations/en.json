@@ -23171,5 +23171,6 @@
   "f8c03d0a639a0374": [["minutes"], "m"],
   "feb5987e3b4d33e9": "Drives",
   "b94d62fba6d5ce16": "Refresh drives",
-  "eb766d2abe26e711": "Back to drives"
+  "eb766d2abe26e711": "Back to drives",
+  "6d8af8bfc97a2a64": "Unsaved changes to files outside your projects will be lost when T3 Code restarts."
 }

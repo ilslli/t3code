@@ -23540,5 +23540,6 @@
   "f8c03d0a639a0374": [["minutes"], " Min."],
   "feb5987e3b4d33e9": "Laufwerke",
   "b94d62fba6d5ce16": "Laufwerke aktualisieren",
-  "eb766d2abe26e711": "Zurück zu den Laufwerken"
+  "eb766d2abe26e711": "Zurück zu den Laufwerken",
+  "6d8af8bfc97a2a64": "Nicht gespeicherte Änderungen an Dateien außerhalb deiner Projekte gehen verloren, wenn T3 Code neu startet."
 }

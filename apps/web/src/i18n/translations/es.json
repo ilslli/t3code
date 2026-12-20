@@ -23471,5 +23471,6 @@
   "f8c03d0a639a0374": [["minutes"], " min"],
   "feb5987e3b4d33e9": "Unidades",
   "b94d62fba6d5ce16": "Actualizar unidades",
-  "eb766d2abe26e711": "Volver a las unidades"
+  "eb766d2abe26e711": "Volver a las unidades",
+  "6d8af8bfc97a2a64": "Los cambios sin guardar en archivos fuera de tus proyectos se perderán cuando T3 Code se reinicie."
 }

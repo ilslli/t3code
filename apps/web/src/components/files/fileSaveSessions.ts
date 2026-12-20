@@ -396,6 +396,11 @@ export function usePendingFileSurfaceIds(
     : new Set([...projectSurfaceIds, ...hostSurfaceIds]);
 }
 
+/** Whether any file outside a workspace has unsaved edits, which a restart of the app loses. */
+export function useHasUnsavedHostFiles(): boolean {
+  return useAtomValue(unsavedTargetsAtom).size > 0;
+}
+
 /** Holds the file's save session while the surface is mounted; the last surface to leave flushes. */
 export function useFileSaveSession(
   { environmentId, cwd, relativePath }: FileSaveTarget,

@@ -39,14 +39,17 @@ import {
   connectDeviceName,
   isWslSettingsRowVisible,
   missingTailscaleEndpointDescription,
+  type PendingWslChange,
   resolveLocalVersionStatusLabel,
   resolveTailscaleServeBaseUrl,
+  wslChangeMayRestartApp,
 } from "./ConnectionsSettings.logic";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { useAccessEnvironment } from "./useAccessEnvironment";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { ManagedByOrganization } from "../ManagedPolicy";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
+import { UnsavedFilesRestartWarning } from "./UnsavedFilesRestartWarning";
 import { useSearchableSetting } from "./settingsSearch";
 import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
@@ -406,11 +409,6 @@ function ConnectionsSettingsContent({
   const [isUpdatingTailscaleServe, setIsUpdatingTailscaleServe] = useState(false);
   const [isUpdatingWslBackend, setIsUpdatingWslBackend] = useState(false);
   const [desktopWslMutationError, setDesktopWslMutationError] = useState<string | null>(null);
-  type PendingWslChange =
-    | { readonly kind: "disable"; readonly wasWslOnly: boolean }
-    | { readonly kind: "distro"; readonly nextDistro: string | null }
-    | { readonly kind: "enable"; readonly nextDistro: string | null }
-    | { readonly kind: "wsl-only"; readonly nextValue: boolean };
   const [pendingWslChange, setPendingWslChange] = useState<PendingWslChange | null>(null);
   const isWslConfirmDialogOpen = pendingWslChange !== null;
   const [pendingTailscaleServeEndpoint, setPendingTailscaleServeEndpoint] =
@@ -1570,6 +1568,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                   {pendingDesktopServerExposureMode === "network-accessible"
                     ? gt`Let your other devices connect to T3 Code over the network. Pair devices to give them access. T3 Code will restart.`
                     : gt`Devices connected over your local network will disconnect. Existing tunnels, such as T3 Connect or Tailscale HTTPS, keep working. T3 Code will restart.`}
+                  <UnsavedFilesRestartWarning />
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -1636,6 +1635,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                         : pendingWslChange?.nextValue
                           ? gt`T3 Code will restart and start only the WSL backend. Your Windows-side projects won't be accessible until you turn this off again.`
                           : gt`T3 Code will restart and bring the Windows backend back up alongside WSL.`}
+                  {pendingWslChange !== null &&
+                  wslChangeMayRestartApp(pendingWslChange, desktopWslState?.wslOnly === true) ? (
+                    <UnsavedFilesRestartWarning />
+                  ) : null}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -1724,6 +1727,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 </AlertDialogTitle>
                 <AlertDialogDescription>
                   <T>T3 Code will restart the local backend without Tailscale Serve.</T>
+                  <UnsavedFilesRestartWarning />
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -1767,6 +1771,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                     T3 Code will restart the local backend with Tailscale Serve enabled and ask
                     Tailscale to proxy HTTPS traffic to this backend.
                   </T>
+                  <UnsavedFilesRestartWarning />
                 </DialogDescription>
               </DialogHeader>
               <DialogPanel>
