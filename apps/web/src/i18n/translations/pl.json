@@ -13517,7 +13517,7 @@
       }
     ]
   ],
-  "b75105bef8f564a4": "Wyświetlanie pierwszych 1024 kolumn. Opcje Źródło i Zapisz zachowują każdą kolumnę.",
+  "7c7a7996306493bb": "Wyświetlanie pierwszych 1024 kolumn. Źródło i pobrany plik zachowują każdą kolumnę.",
   "2a6e1b1f209c3888": "Ten plik jest pusty.",
   "192fc79eb3b5b2cb": "Ten diagram zawiera adresy URL zasobów, znaczniki, metadane węzłów lub konfigurację niestandardową. Pokaż źródło Mermaid, aby bezpiecznie go obejrzeć.",
   "3de9550c8b6d41f4": [
@@ -13601,7 +13601,7 @@
   "14edff275cb652b3": "Podgląd ograniczony. Pobierz go lub otwórz w innej aplikacji, aby przeczytać cały dokument.",
   "3c2efcf4cb50041b": "Nie udało się wyrenderować tej strony PDF.",
   "3a6b49a55f30b585": "Wczytywanie tego pliku PDF trwało zbyt długo. Spróbuj ponownie.",
-  "fd18f75aef440ee9": "Podgląd ograniczony do 2000 stron. Zapisz ten plik PDF, aby przeczytać go w całości.",
+  "e43cd455774d9144": "Podgląd ograniczony do 2000 stron. Pobierz ten plik PDF, aby przeczytać go w całości.",
   "d949cf8ebcd646f0": "Nie udało się otworzyć pliku PDF.",
   "d22e66d68ca124a8": "Ten plik PDF ma zbyt dużo tekstu do przeszukania. Pobierz go, aby przeszukać w innej aplikacji.",
   "afb2d6c9004a4265": "Nie udało się przeszukać tego pliku PDF.",

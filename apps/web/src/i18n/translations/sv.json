@@ -12397,7 +12397,7 @@
       }
     ]
   ],
-  "b75105bef8f564a4": "Visar de första 1 024 kolumnerna. Källa och Spara behåller alla kolumner.",
+  "7c7a7996306493bb": "Visar de första 1 024 kolumnerna. Källan och den nedladdade filen behåller alla kolumner.",
   "2a6e1b1f209c3888": "Den här filen är tom.",
   "192fc79eb3b5b2cb": "Det här diagrammet innehåller resurs-URL:er, markup, nodmetadata eller anpassad konfiguration. Visa Mermaid-källan för att granska det säkert.",
   "3de9550c8b6d41f4": [
@@ -12473,7 +12473,7 @@
   "14edff275cb652b3": "Förhandsvisningen är begränsad. Ladda ner den eller öppna den i en annan app för att läsa hela dokumentet.",
   "3c2efcf4cb50041b": "Den här PDF-sidan kunde inte renderas.",
   "3a6b49a55f30b585": "Det tog för lång tid att läsa in PDF:en. Försök igen.",
-  "fd18f75aef440ee9": "Förhandsvisningen är begränsad till 2 000 sidor. Spara PDF:en för att läsa hela.",
+  "e43cd455774d9144": "Förhandsvisningen är begränsad till 2 000 sidor. Ladda ner PDF:en för att läsa hela.",
   "d949cf8ebcd646f0": "Det gick inte att öppna PDF:en.",
   "d22e66d68ca124a8": "Den här PDF:en har för mycket text för att sökas igenom. Ladda ner den för att söka i en annan app.",
   "afb2d6c9004a4265": "Kunde inte söka i den här PDF:en.",

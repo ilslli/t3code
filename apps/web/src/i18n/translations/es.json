@@ -12443,7 +12443,7 @@
       }
     ]
   ],
-  "b75105bef8f564a4": "Se muestran las primeras 1024 columnas. El código fuente y Guardar conservan todas las columnas.",
+  "7c7a7996306493bb": "Se muestran las primeras 1024 columnas. El código fuente y el archivo descargado conservan todas las columnas.",
   "2a6e1b1f209c3888": "Este archivo está vacío.",
   "192fc79eb3b5b2cb": "Este diagrama contiene URL de recursos, marcado, metadatos de nodos o configuración personalizada. Muestra el código fuente de Mermaid para inspeccionarlo de forma segura.",
   "3de9550c8b6d41f4": [
@@ -12519,7 +12519,7 @@
   "14edff275cb652b3": "Vista previa limitada. Descárgalo o ábrelo en otra app para leer el documento completo.",
   "3c2efcf4cb50041b": "No se pudo renderizar esta página del PDF.",
   "3a6b49a55f30b585": "Este PDF tardó demasiado en cargarse. Vuelve a intentarlo.",
-  "fd18f75aef440ee9": "Vista previa limitada a 2000 páginas. Guarda este PDF para leerlo completo.",
+  "e43cd455774d9144": "Vista previa limitada a 2000 páginas. Descarga este PDF para leerlo completo.",
   "d949cf8ebcd646f0": "No se puede abrir el PDF.",
   "d22e66d68ca124a8": "Este PDF tiene demasiado texto para buscar en él. Descárgalo para buscar en otra app.",
   "afb2d6c9004a4265": "No se pudo buscar en este PDF.",

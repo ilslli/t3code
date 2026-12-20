@@ -392,7 +392,7 @@ export default function LargeTextViewer(props: {
       ) : null}
       {meta.columnsTruncated ? (
         <FileSurfaceNotice>
-          <T>Showing the first 1,024 columns. Source and Save retain every column.</T>
+          <T>Showing the first 1,024 columns. Source and the downloaded file keep every column.</T>
         </FileSurfaceNotice>
       ) : null}
       {meta.count > 0 ? (
