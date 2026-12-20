@@ -17,6 +17,7 @@ vi.mock("electron", () => ({
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
+import * as DesktopUnsavedChanges from "../app/DesktopUnsavedChanges.ts";
 import * as DesktopCustomFrontend from "../app/DesktopCustomFrontend.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
@@ -170,6 +171,13 @@ const configureMenu = (
           ),
         ),
         Layer.provideMerge(layerDesktopUpdates(services)),
+        Layer.provideMerge(
+          Layer.succeed(DesktopUnsavedChanges.DesktopUnsavedChanges, {
+            report: () => Effect.void,
+            confirmQuit: Effect.succeed(true),
+            guardUnload: () => Effect.void,
+          }),
+        ),
         Layer.provideMerge(layerElectronDialog(services)),
         Layer.provideMerge(layerElectronApp),
         Layer.provideMerge(

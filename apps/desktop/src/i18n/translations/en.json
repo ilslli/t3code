@@ -116,6 +116,8 @@
   "3e5d36d1fd7f2bf4": "Allow T3 Code in System Settings › Privacy & Security, then restart T3 Code.",
   "3dc72d36f773ee32": "Leave",
   "21da1557b49dac2b": "Stay",
+  "4a2a3339ed677ec8": "Leave without saving your file changes?",
+  "ab552c80b4282b18": "Files outside the workspace have edits that are not saved. They will be lost.",
   "91e43e48467582a4": "Leave this page?",
   "024cc23f99870bbd": "Changes you made may not be saved.",
   "2605288cfd106cc8": ["Preview · ", ["title"]],

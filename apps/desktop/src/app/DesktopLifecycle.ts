@@ -21,6 +21,7 @@ import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopState from "./DesktopState.ts";
+import * as DesktopUnsavedChanges from "./DesktopUnsavedChanges.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 
 export class DesktopLifecycleRelaunchError extends Schema.TaggedError<DesktopLifecycleRelaunchError>()(
@@ -45,10 +46,11 @@ export type DesktopLifecycleRuntimeServices =
 
 type DesktopLifecycleRegistrationServices =
   | DesktopLifecycleRuntimeServices
+  | DesktopUnsavedChanges.DesktopUnsavedChanges
   | ElectronWindow.ElectronWindow;
 
 /**
- * @effect-expect-leaking DesktopEnvironment | DesktopShutdown | DesktopState | DesktopWindow | ElectronApp | ElectronTheme | ElectronWindow
+ * @effect-expect-leaking DesktopEnvironment | DesktopShutdown | DesktopState | DesktopUnsavedChanges | DesktopWindow | ElectronApp | ElectronTheme | ElectronWindow
  */
 export class DesktopLifecycle extends Context.Service<
   DesktopLifecycle,
@@ -105,7 +107,7 @@ const requestDesktopShutdownAndWait = Effect.fn("desktop.lifecycle.requestShutdo
 );
 
 interface QuitState {
-  phase: "running" | "waiting" | "allowed";
+  phase: "running" | "confirming" | "waiting" | "allowed";
   waitingSinceNanos: bigint;
 }
 
@@ -163,8 +165,20 @@ function handleBeforeQuit(
     void runEffect(exitIfShutdownStalled(quit, "before-quit"));
     return;
   }
+  if (quit.phase === "confirming") return;
+  quit.phase = "confirming";
+  let stopped = false;
   void runEffect(
     Effect.gen(function* () {
+      const unsavedChanges = yield* DesktopUnsavedChanges.DesktopUnsavedChanges;
+      const leaves = yield* unsavedChanges.confirmQuit;
+      // A signal or the updater does not wait for the answer; its own quit is under way by now.
+      const superseded = quit.phase !== "confirming";
+      if (!leaves || superseded) {
+        stopped = true;
+        if (!superseded) quit.phase = "running";
+        return;
+      }
       const state = yield* DesktopState.DesktopState;
       const electronWindow = yield* ElectronWindow.ElectronWindow;
       yield* startWaitingForShutdown(quit);
@@ -179,6 +193,7 @@ function handleBeforeQuit(
       );
     }).pipe(Effect.withSpan("desktop.lifecycle.beforeQuit")),
   ).finally(() => {
+    if (stopped) return;
     quit.phase = "allowed";
     void runEffect(
       Effect.gen(function* () {

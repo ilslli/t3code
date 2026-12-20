@@ -1149,6 +1149,11 @@ export interface DesktopBridge {
    */
   revealWindow: () => Promise<void>;
   /**
+   * Quitting destroys the window without a `beforeunload`, so the page says up front whether it
+   * holds edits that would be lost.
+   */
+  setUnsavedChanges?: (unsaved: boolean) => Promise<void>;
+  /**
    * A thread pop-out is an empty window this page draws into. The main process refuses
    * `window.open`, so this lets the next `window.open("about:blank", name)` through.
    */

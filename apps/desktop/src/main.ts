@@ -67,6 +67,7 @@ import * as DesktopSshEnvironment from "./ssh/DesktopSshEnvironment.ts";
 import * as DesktopSshPasswordPrompts from "./ssh/DesktopSshPasswordPrompts.ts";
 import * as DesktopState from "./app/DesktopState.ts";
 import * as DesktopLegacyLocalStorage from "./app/DesktopLegacyLocalStorage.ts";
+import * as DesktopUnsavedChanges from "./app/DesktopUnsavedChanges.ts";
 import * as DesktopTelemetryPublisher from "./telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopRendererHistory from "./telemetry/DesktopRendererHistory.ts";
 import * as DesktopUpdatePolicy from "./updates/DesktopUpdatePolicy.ts";
@@ -150,6 +151,7 @@ const layerDesktopFoundation = Layer.mergeAll(
   MacPermissions.layer,
   DesktopManagedPolicy.layer,
   DesktopState.layer,
+  DesktopUnsavedChanges.layer.pipe(Layer.provide(DesktopState.layer)),
   DesktopShutdown.layer,
   DesktopLegacyLocalStorage.layer,
   DesktopAppSettings.layer,
