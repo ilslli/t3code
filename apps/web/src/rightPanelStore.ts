@@ -324,6 +324,8 @@ interface RightPanelStoreState {
     workspaceAvailable: boolean,
     workspaceRoot?: string,
   ) => void;
+  /** Moves the tab opened by `hostPath` to the workspace file that the server found behind it. */
+  showWorkspaceFile: (ref: ScopedThreadRef, hostPath: string, workspacePath: string) => void;
   /** Drops panel terminals the server listed before, in the same snapshot, and no longer does. */
   reconcileTerminalSurfaces: (
     ref: ScopedThreadRef,
@@ -766,30 +768,48 @@ const withoutTerminal = (
   };
 };
 
+/** Turns a host file's tab into the tab its workspace has for that file, or into its first one. */
+const withWorkspaceFileTab = (
+  current: ThreadRightPanelState,
+  surface: FileSurface,
+  relativePath: string,
+): ThreadRightPanelState => {
+  const target = fileSurface(
+    relativePath,
+    surface.revealLine,
+    surface.revealRequestId,
+    surface.tabMode,
+  );
+  const active = current.activeSurfaceId === surface.id;
+  const exists = current.surfaces.some((entry) => entry.id === target.id);
+  return {
+    ...current,
+    activeSurfaceId: active ? target.id : current.activeSurfaceId,
+    surfaces: exists
+      ? current.surfaces.flatMap((entry) => {
+          if (entry === surface) return [];
+          // The line was asked for by the path that just opened.
+          return active && entry.kind === "file" && entry.id === target.id && target.revealLine
+            ? [{ ...entry, revealLine: target.revealLine, revealRequestId: target.revealRequestId }]
+            : [entry];
+        })
+      : current.surfaces.map((entry) => (entry === surface ? target : entry)),
+  };
+};
+
 /** Each tab that names a file of the workspace by absolute path becomes the workspace's own tab. */
 const withWorkspaceFileTabs = (
   current: ThreadRightPanelState,
   workspaceRoot: string | undefined,
-): ThreadRightPanelState => {
-  let { surfaces, activeSurfaceId } = current;
-  for (const surface of current.surfaces) {
-    if (surface.kind !== "file" || surface.attachment) continue;
-    if (!isAbsolutePath(surface.relativePath)) continue;
+): ThreadRightPanelState =>
+  current.surfaces.reduce((panel, surface) => {
+    if (surface.kind !== "file" || surface.attachment) return panel;
+    if (!isAbsolutePath(surface.relativePath)) return panel;
     const relativePath = workspaceRelativeFilePath(surface.relativePath, workspaceRoot);
-    if (relativePath === null || relativePath === ".") continue;
-    const target = fileSurface(
-      relativePath,
-      surface.revealLine,
-      surface.revealRequestId,
-      surface.tabMode,
-    );
-    surfaces = surfaces.some((entry) => entry.id === target.id)
-      ? surfaces.filter((entry) => entry !== surface)
-      : surfaces.map((entry) => (entry === surface ? target : entry));
-    if (activeSurfaceId === surface.id) activeSurfaceId = target.id;
-  }
-  return surfaces === current.surfaces ? current : { ...current, surfaces, activeSurfaceId };
-};
+    return relativePath === null || relativePath === "."
+      ? panel
+      : withWorkspaceFileTab(panel, surface, relativePath);
+  }, current);
 
 const activated = (current: ThreadRightPanelState, surfaceId: string): ThreadRightPanelState =>
   current.surfaces.some((surface) => surface.id === surfaceId)
@@ -1669,6 +1689,13 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         });
         if (next.byThreadKey !== state.byThreadKey) set(next);
       },
+      showWorkspaceFile: (ref, hostPath, workspacePath) =>
+        set((state) =>
+          automaticUpdate(state, scopedThreadKey(rightPanelHostRef(ref)), (current) => {
+            const surface = current.surfaces.find((entry) => showsFile(entry, hostPath));
+            return surface ? withWorkspaceFileTab(current, surface, workspacePath) : current;
+          }),
+        ),
       reconcileFileSurfaces: (ref, workspaceAvailable, workspaceRoot) => {
         const state = get();
         if (workspaceAvailable) {

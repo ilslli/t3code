@@ -22,13 +22,15 @@ export function isUnsavedFileCloseAsked(view: Window): boolean {
 export function closeWithUnsavedHostFiles(
   input: {
     readonly environmentId: EnvironmentId;
+    /** The folder that the surfaces' relative paths are in. */
+    readonly workspaceRoot: string | undefined;
     readonly surfaces: readonly RightPanelSurface[];
     readonly view: Window;
   },
   close: (surfaces: readonly RightPanelSurface[]) => void,
 ): void {
-  const { environmentId, surfaces, view } = input;
-  const files = unsavedHostFileSurfaces(environmentId, surfaces);
+  const { environmentId, workspaceRoot, surfaces, view } = input;
+  const files = unsavedHostFileSurfaces(environmentId, workspaceRoot, surfaces);
   if (files.length === 0) {
     close(surfaces);
     return;
@@ -37,7 +39,8 @@ export function closeWithUnsavedHostFiles(
   askingWindows.add(view);
   void (async () => {
     const answer = await requestUnsavedChangesDialog(
-      unsavedFilesQuestion(files.map(({ target }) => target.relativePath)),
+      // Two tabs can show one file by different paths.
+      unsavedFilesQuestion([...new Set(files.map(({ target }) => target.relativePath))]),
       view,
     ).finally(() => askingWindows.delete(view));
     if (answer === "cancel") return;

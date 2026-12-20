@@ -976,6 +976,16 @@ describe("rightPanelStore", () => {
       active: "file:src/b.ts",
       ids: ["file:C:\\logs\\app.log", "file:src/a.ts", "file:src/b.ts"],
     });
+
+    store.openFile(refA, "/c/logs/linked.ts", 42);
+    store.showWorkspaceFile(refA, "/c/logs/linked.ts", "src/a.ts");
+    expect(tabs(), "the server found a workspace file behind the path").toEqual({
+      active: "file:src/a.ts",
+      ids: ["file:C:\\logs\\app.log", "file:src/a.ts", "file:src/b.ts"],
+    });
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA),
+    ).toMatchObject({ relativePath: "src/a.ts", revealLine: 42 });
   });
 
   it("skips the store write when file reconciliation changes nothing", () => {

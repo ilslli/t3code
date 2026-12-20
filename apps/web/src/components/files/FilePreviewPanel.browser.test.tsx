@@ -8,7 +8,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { StrictMode, type ReactNode } from "react";
+import { cloneElement, StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
@@ -213,6 +213,7 @@ import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import { toastManager } from "~/components/ui/toast";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import FilePreviewPanel from "./FilePreviewPanel";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
@@ -815,6 +816,63 @@ describe("host file saves", () => {
     expect(editor()?.textContent).not.toContain("edited");
     await expect.element(discard).not.toBeInTheDocument();
     expect(state.writeFile).not.toHaveBeenCalled();
+  });
+
+  it("shows a host file that leads into the workspace as the workspace's own tab", async () => {
+    using _settings = setup();
+    state.hostFiles = true;
+    useRightPanelStore.setState({ byThreadKey: {} });
+    const linkedPath = "/home/dev/workspace/linked.md";
+    useRightPanelStore.getState().openFile(threadRef, linkedPath);
+    const preview = markdownPreview(false, undefined, linkedPath);
+    state.file = { ...state.file!, workspacePath: "linked.md" };
+    await using screen = await render(inApp(preview));
+    const tab = () =>
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef);
+    await vi.waitFor(() => expect(tab()).toMatchObject({ relativePath: "linked.md" }));
+
+    const contents = state.file.contents;
+    state.file = null;
+    await screen.rerender(inApp(filePreview("linked.md")));
+    await expect.element(screen.getByRole("checkbox")).toBeVisible();
+    const checkbox = screen.container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    using _timers = fakeTimers();
+    await act(async () => checkbox.click());
+    await vi.advanceTimersByTimeAsync(500);
+    expect(state.writeFile.mock.calls).toEqual([
+      [
+        {
+          environmentId,
+          input: {
+            cwd: "/workspace",
+            relativePath: "linked.md",
+            contents: contents.replace("[ ]", "[x]"),
+          },
+        },
+      ],
+    ]);
+  });
+
+  it("keeps a host file's draft, unsaved, in the tab of the workspace it belongs to now", async () => {
+    using _settings = setup();
+    state.hostFiles = true;
+    const path = "/workspace/moved.md";
+    const beforeMove = markdownPreview(false, undefined, path);
+    await using screen = await render(inApp(cloneElement(beforeMove, { cwd: "/before-move" })));
+    await userEvent.click(screen.getByRole("checkbox"));
+    const save = screen.getByRole("button", { name: "Save", exact: true });
+    await expect.element(save).toBeVisible();
+
+    await screen.rerender(inApp(filePreview("moved.md")));
+    await expect.element(screen.getByRole("checkbox")).toBeChecked();
+    await expect.element(screen.getByRole("button", { name: "Discard changes" })).toBeVisible();
+    expect(state.writeFile).not.toHaveBeenCalled();
+
+    await userEvent.click(save);
+    await expect.element(save).not.toBeInTheDocument();
+    expect(state.writeFile.mock.calls).toEqual([
+      [{ environmentId, input: { path, contents: "- [x] Keep the rest of this file\n" } }],
+    ]);
   });
 
   it("does not let an edit be discarded while it is being saved", async () => {

@@ -166,7 +166,7 @@ import {
 } from "./filePreviewMode";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { HostFileSaveActions } from "./HostFileSaveActions";
-import { changeFileSaveSession, useFileSaveSession, useHostFileUnsaved } from "./fileSaveSessions";
+import { changeFileSaveSession, useFileSaveSession, useFileSaveTarget } from "./fileSaveSessions";
 import { type FileSaveTarget, fileSaveTarget, savesManually } from "./fileSaveTarget";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import {
@@ -174,6 +174,7 @@ import {
   getProjectFileContents,
   getProjectFileQueryAtom,
   setProjectFileQueryData,
+  showSavedProjectFileQueryData,
   useProjectFileQuery,
 } from "./projectFilesQueryState";
 
@@ -1515,13 +1516,17 @@ function FilePreviewPanelContent({
   selectedFilePending,
   workspaceMutationId,
 }: FilePreviewPanelProps) {
-  const handlePendingChange = useStableCallback((path: string, pending: boolean) => {
-    if (pending) useRightPanelStore.getState().keepFile(threadRef, path);
-    // Tabs learn of an unsaved host file from its draft, which other threads and projects share.
-    if (!isHostPath(path)) onPendingChange(path, pending);
-  });
   const relativePath =
     attachment === undefined ? resolveFilePreviewPath(requestedPath, cwd) : requestedPath;
+  const handlePendingChange = useStableCallback((path: string, pending: boolean) => {
+    // Tabs learn of an unsaved host file from its draft, which other threads and projects share,
+    // and which can have been made by another path than this tab's.
+    const ofHostFile = isHostPath(path);
+    if (pending) {
+      useRightPanelStore.getState().keepFile(threadRef, ofHostFile ? (relativePath ?? path) : path);
+    }
+    if (!ofHostFile) onPendingChange(path, pending);
+  });
   const draft = typeof composerDraftTarget === "string";
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const quoteReadOnlySelection = (filePath: string, selection: ReadOnlySourceQuoteSelection) => {
@@ -1578,9 +1583,9 @@ function FilePreviewPanelContent({
   const { canReadFiles } = fileAccess;
   const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
   // Attachments and folders keep the target unused; only a file's contents are read or written by it.
-  const saveTarget = fileSaveTarget(environmentId, cwd, relativePath ?? "");
+  const tabTarget = fileSaveTarget(environmentId, cwd, relativePath ?? "");
+  const { target: saveTarget, hostFileUnsaved } = useFileSaveTarget(tabTarget);
   const manualSave = attachment === undefined && savesManually(saveTarget);
-  const hostFileUnsaved = useHostFileUnsaved(manualSave ? saveTarget : null);
   const file = useProjectFileQuery(
     environmentId,
     saveTarget.cwd,
@@ -1588,6 +1593,26 @@ function FilePreviewPanelContent({
     attachment === undefined && relativePath !== null,
     m,
   );
+  // The server answers this for a host path that leads into the workspace, such as through a link.
+  // Unsaved edits come without it, so their tab stays until they are saved or discarded.
+  const workspacePath =
+    attachment === undefined && savesManually(tabTarget) ? file.data?.workspacePath : undefined;
+  const showWorkspaceFile = useStableCallback((path: string) => {
+    if (relativePath === null || file.data === null) return;
+    // Contents kept from an earlier read can be older than what the workspace's tab has.
+    if (!file.isPending) {
+      const { contents, byteLength, truncated } = file.data;
+      showSavedProjectFileQueryData(
+        { environmentId, cwd, relativePath: path },
+        { contents, byteLength, truncated },
+      );
+    }
+    useRightPanelStore.getState().showWorkspaceFile(threadRef, relativePath, path);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the server can tell that a path leads into the workspace, and it answers with the contents, after the tab has opened
+  useEffect(() => {
+    if (workspacePath !== undefined) showWorkspaceFile(workspacePath);
+  }, [workspacePath, showWorkspaceFile]);
   const [fileRefreshRevision, setFileRefreshRevision] = useState(0);
   const attemptedPath = file.readError?.resolvedPath ?? file.readError?.operationPath;
   // Folder links fail file reads; retain mutation refresh to detect conversion to files. Host folders own
@@ -1838,9 +1863,10 @@ function FilePreviewPanelContent({
       relativePath !== null &&
       // Skip mutation reads for media and documents; folders still detect conversion to files.
       (isFolder || (!isMedia && !isPdf && !isDocument)) &&
-      !selectedFilePending
+      // This tab's own read stays ready under edits that another path of the file holds.
+      (!selectedFilePending || saveTarget !== tabTarget)
       ? revisionedQuery(
-          getProjectFileQueryAtom(environmentId, saveTarget.cwd, saveTarget.relativePath),
+          getProjectFileQueryAtom(environmentId, tabTarget.cwd, tabTarget.relativePath),
           workspaceMutationId,
         )
       : NO_FILE_REVISION_ATOM,

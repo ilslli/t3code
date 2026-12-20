@@ -19,6 +19,7 @@ import { useOwnerWindow } from "~/lib/ownerWindow";
 import { confirmTerminalClose } from "../lib/terminalCloseConfirm";
 import { focusPanelTerminalAfterClose } from "../lib/terminalFocus";
 import { readLocalApi } from "../localApi";
+import { readPanelWorkspaceRoot } from "../openFileTab";
 import { setActivePreviewTab, useThreadPreviewState } from "../previewStateStore";
 import {
   selectActiveRightPanelSurface,
@@ -145,7 +146,12 @@ export function useRightPanelSurfaceClose(input: {
   const closeOnceFilesAreSettled = (toClose: readonly RightPanelSurface[]) => {
     if (!threadRef) return;
     closeWithUnsavedHostFiles(
-      { environmentId: threadRef.environmentId, surfaces: toClose, view },
+      {
+        environmentId: threadRef.environmentId,
+        workspaceRoot: readPanelWorkspaceRoot(threadRef),
+        surfaces: toClose,
+        view,
+      },
       finishClose,
     );
   };

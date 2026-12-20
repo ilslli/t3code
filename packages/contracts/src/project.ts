@@ -495,6 +495,11 @@ export const ProjectReadFileResult = Schema.Struct({
   // True when the file cannot be written by the path it was read by: a link takes a workspace
   // path outside the root, or a host path is one `filesystem.writeFile` protects.
   readOnly: Schema.optional(Schema.Boolean),
+  // The file behind every link and spelling, so clients can tell two paths of one file. Omitted by
+  // older servers.
+  realPath: Schema.optional(Schema.NonEmptyString),
+  // For a host path to a file of the workspace at `cwd`: the path that workspace writes it by.
+  workspacePath: Schema.optional(Schema.NonEmptyString),
 });
 export type ProjectReadFileResult = typeof ProjectReadFileResult.Type;
 

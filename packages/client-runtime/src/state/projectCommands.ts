@@ -56,8 +56,35 @@ export interface OptimisticProjectFileTarget {
   readonly relativePath: string;
 }
 
-function optimisticProjectFileKey(target: OptimisticProjectFileTarget): string {
+/** Where a path led when the server last read it, so that two paths of one file can be matched. */
+export interface ResolvedProjectFile {
+  readonly target: OptimisticProjectFileTarget;
+  readonly realPath: string;
+  readonly readOnly: boolean;
+}
+
+export function projectFileKey(target: OptimisticProjectFileTarget): string {
   return JSON.stringify([target.environmentId, target.cwd, target.relativePath]);
+}
+
+/** Adds where `target` led, and the workspace's own path for it when the server named one. */
+function withResolvedFile(
+  known: ReadonlyMap<string, ResolvedProjectFile>,
+  target: OptimisticProjectFileTarget,
+  { realPath, workspacePath, readOnly = false }: ProjectReadFileResult,
+): ReadonlyMap<string, ResolvedProjectFile> {
+  if (realPath === undefined) return known;
+  let next: Map<string, ResolvedProjectFile> | undefined;
+  for (const relativePath of [target.relativePath, workspacePath]) {
+    if (relativePath === undefined) continue;
+    const file = { ...target, relativePath };
+    const key = projectFileKey(file);
+    const previous = known.get(key);
+    if (previous?.realPath === realPath && previous.readOnly === readOnly) continue;
+    next ??= new Map(known);
+    next.set(key, { target: file, realPath, readOnly });
+  }
+  return next ?? known;
 }
 
 function writtenFilePaths(
@@ -104,6 +131,11 @@ export function createProjectEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:projects:optimistic-file:${key}`),
     ),
   );
+  // Tabs of files read long ago still have to recognise a draft, so this outlives the reads.
+  const resolvedFiles = Atom.make<ReadonlyMap<string, ResolvedProjectFile>>(new Map()).pipe(
+    Atom.keepAlive,
+    Atom.withLabel("environment-data:projects:resolved-files"),
+  );
   const readFile = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:projects:read-file",
     tag: WS_METHODS.projectsReadFile,
@@ -111,11 +143,12 @@ export function createProjectEnvironmentAtoms<R, E>(
     // keeps the last contents on screen while that read runs.
     staleTimeMs: 0,
     idleTtlMs: FILE_CACHE_IDLE_TTL_MS,
-    onAnswer: (target, _value, registry): Effect.Effect<void> =>
+    onAnswer: (target, value, registry): Effect.Effect<void> =>
       Effect.sync(() => {
-        const atom = optimisticFileFamily(
-          optimisticProjectFileKey({ environmentId: target.environmentId, ...target.input }),
-        );
+        const { cwd, relativePath } = target.input;
+        const file = { environmentId: target.environmentId, cwd, relativePath };
+        registry.update(resolvedFiles, (known) => withResolvedFile(known, file, value));
+        const atom = optimisticFileFamily(projectFileKey(file));
         const overlay = registry.get(atom);
         if (overlay?.saved && overlay.confirmingQuery === readFile(target))
           registry.set(atom, null);
@@ -175,8 +208,9 @@ export function createProjectEnvironmentAtoms<R, E>(
       staleTimeMs: 15_000,
     }),
     readFile,
+    resolvedFiles,
     optimisticFile: (target: OptimisticProjectFileTarget) =>
-      optimisticFileFamily(optimisticProjectFileKey(target)),
+      optimisticFileFamily(projectFileKey(target)),
     create: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:project:create",
       execute: createProject,

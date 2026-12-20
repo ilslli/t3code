@@ -35,6 +35,7 @@ vi.mock("../localApi", () => ({
 vi.mock("../components/files/fileSaveSessions", () => ({
   unsavedHostFileSurfaces: (
     _environmentId: string,
+    _workspaceRoot: string | undefined,
     surfaces: ReadonlyArray<{ id: string; kind: string; relativePath?: string }>,
   ) =>
     surfaces.flatMap(({ id, relativePath }) =>
@@ -50,6 +51,7 @@ vi.mock("../components/files/fileSaveSessions", () => ({
     fixture.fileActions.push(`discard ${relativePath}`);
   },
 }));
+vi.mock("../openFileTab", () => ({ readPanelWorkspaceRoot: () => "/repo" }));
 vi.mock("../previewStateStore", () => ({
   useThreadPreviewState: () => ({ sessions: fixture.previewSessions, desktopByTabId: {} }),
   setActivePreviewTab: () => {},

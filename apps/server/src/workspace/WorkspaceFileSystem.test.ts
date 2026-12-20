@@ -246,6 +246,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           contents: "export const answer = 42;\n",
           byteLength: 26,
           truncated: false,
+          realPath: yield* Effect.promise(() => NodeFSP.realpath(`${cwd}/src/index.ts`)),
         });
 
         const bomContents = "\uFEFFexport const answer = 42;\n";
@@ -289,6 +290,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           contents: "# Report\n",
           byteLength: 9,
           truncated: false,
+          realPath: yield* Effect.promise(() => NodeFSP.realpath(absolutePath)),
         });
 
         for (const relativePath of whitespaceFilePaths) {
@@ -320,6 +322,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             contents: "# Notes\n",
             byteLength: 8,
             truncated: false,
+            realPath: yield* Effect.promise(() => NodeFSP.realpath(`${home}/.claude/CLAUDE.md`)),
           });
         }),
     );
@@ -369,6 +372,53 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           ]);
           const result = yield* service.readFile({ cwd, relativePath: gitBashPath });
           expect(result).toMatchObject({ contents: "# Notes\n", truncated: false });
+          const projectCwd = path.dirname(filePath);
+          expect(
+            yield* service.readFile({ cwd: projectCwd, relativePath: gitBashPath }),
+          ).toMatchObject({ realPath: filePath, workspacePath: "notes.md" });
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "names the workspace file that a path through a link reads",
+      () =>
+        Effect.gen(function* () {
+          const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const dir = yield* fs.realPath(yield* makeTempDir);
+          const repo = path.join(dir, "data/repo");
+          yield* writeTextFile(repo, "src/app.ts", "app\n");
+          yield* writeTextFile(repo, ".git/HEAD", "ref: refs/heads/main\n");
+          yield* writeTextFile(dir, "data/outside.conf", "outside\n");
+          yield* fs.symlink(path.join(dir, "data"), path.join(dir, "home"));
+          yield* fs.symlink("app.ts", path.join(repo, "src/latest.ts"));
+          yield* fs.symlink(path.join(repo, "src/app.ts"), path.join(dir, "shortcut.ts"));
+          const linkedRepo = path.join(dir, "home/repo");
+          const read = (cwd: string, relativePath: string) =>
+            service
+              .readFile({ cwd, relativePath })
+              .pipe(Effect.map(({ realPath, workspacePath }) => ({ realPath, workspacePath })));
+          const realPath = path.join(repo, "src/app.ts");
+          const app = { realPath, workspacePath: "src/app.ts" };
+
+          expect(yield* read(repo, path.join(linkedRepo, "src/app.ts"))).toEqual(app);
+          expect(yield* read(linkedRepo, path.join(repo, "src/app.ts"))).toEqual(app);
+          expect(yield* read(linkedRepo, path.join(dir, "shortcut.ts"))).toEqual(app);
+          expect(
+            yield* read(repo, path.join(linkedRepo, "src/latest.ts")),
+            "a link in the workspace keeps the name it has in Files",
+          ).toEqual({ realPath, workspacePath: "src/latest.ts" });
+          expect(yield* read(linkedRepo, "src/app.ts")).toEqual({ realPath });
+
+          const outside = path.join(dir, "data/outside.conf");
+          expect(yield* read(repo, path.join(dir, "home/outside.conf"))).toEqual({
+            realPath: outside,
+          });
+          expect(
+            (yield* read(repo, path.join(linkedRepo, ".git/HEAD"))).workspacePath,
+            "neither editor can write it, so it stays the read-only host file",
+          ).toBeUndefined();
         }),
     );
 

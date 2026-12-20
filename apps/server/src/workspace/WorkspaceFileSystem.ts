@@ -38,6 +38,7 @@ import { isInGitFolder } from "./gitFolder.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
 import { makeIsProtectedHostPath, makeWriteHostFile } from "./hostFileWrite.ts";
 import { listHostRoots } from "./hostRoots.ts";
+import { linkedWorkspacePath } from "./linkedWorkspacePath.ts";
 import { realpathWithFallback } from "./realpathWithFallback.ts";
 import { withExistingBom } from "./utf8Bom.ts";
 
@@ -309,7 +310,14 @@ export const make = Effect.gen(function* () {
       const readOnly =
         realTargetPath !== null &&
         ((yield* isProtectedHostPath(hostPath)) || (yield* isProtectedHostPath(realTargetPath)));
-      return { relativePath: requestedPath, realTargetPath, readOnly };
+      // The workspace cannot write a protected file either, so it stays a read-only host file.
+      const workspacePath =
+        realTargetPath === null || readOnly
+          ? null
+          : yield* Effect.promise(() =>
+              linkedWorkspacePath(path, { cwd: input.cwd, hostPath, realPath: realTargetPath }),
+            );
+      return { relativePath: requestedPath, realTargetPath, readOnly, workspacePath };
     }
 
     const target = yield* workspacePaths.resolveRelativePathWithinRoot({
@@ -337,7 +345,12 @@ export const make = Effect.gen(function* () {
       ),
     );
     if (realWorkspaceRoot === null) {
-      return { relativePath: target.relativePath, realTargetPath: null, readOnly: false };
+      return {
+        relativePath: target.relativePath,
+        realTargetPath: null,
+        readOnly: false,
+        workspacePath: null,
+      };
     }
     const resolved = yield* Effect.tryPromise({
       try: async () => {
@@ -393,6 +406,7 @@ export const make = Effect.gen(function* () {
       relativePath: target.relativePath,
       realTargetPath: resolved.exists ? resolved.realTargetPath : null,
       readOnly: outsideRoot,
+      workspacePath: null,
     };
   });
 
@@ -504,6 +518,8 @@ export const make = Effect.gen(function* () {
             byteLength: truncated ? stat.size : offset,
             truncated,
             ...(target.readOnly ? { readOnly: true } : {}),
+            realPath: realTargetPath,
+            ...(target.workspacePath === null ? {} : { workspacePath: target.workspacePath }),
           };
         }),
       (handle) =>

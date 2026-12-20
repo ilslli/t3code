@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { projectFileKey } from "@t3tools/client-runtime/state/projects";
 import {
   AuthFilesystemWriteScope,
   type EnvironmentId,
@@ -26,12 +27,21 @@ import { projectEnvironment } from "~/state/projects";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "~/state/session";
 
 import { FileSaveCoordinator } from "./fileSaveCoordinator";
-import { type FileSaveTarget, hostFileKey, savesManually } from "./fileSaveTarget";
+import {
+  type FileSaveTarget,
+  fileSaveTarget,
+  linkedFiles,
+  savesManually,
+  type UnsavedHostFiles,
+  unsavedTargetOf,
+} from "./fileSaveTarget";
 import {
   clearProjectFileQueryData,
   confirmProjectFileQueryData,
   getProjectFileQueryAtom,
   getUnsavedProjectFileQueryData,
+  optimisticFileAtom,
+  showSavedProjectFileQueryData,
 } from "./projectFilesQueryState";
 import { holdPageForUnsavedChanges } from "./unsavedChangesPageGuard";
 
@@ -148,7 +158,7 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
   };
 
   const acquire = (target: FileSaveTarget, onPendingChange: FilePendingListener): (() => void) => {
-    const key = fileSaveKey(target);
+    const key = projectFileKey(target);
     const existing = sessions.get(key);
     const session = existing ?? create(key, target);
     sessions.set(key, session);
@@ -180,7 +190,7 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
     acquire,
     /** Edits for a file nobody holds open are dropped, so retired editors stay inert. */
     change(target: FileSaveTarget, contents: string): void {
-      const session = sessions.get(fileSaveKey(target));
+      const session = sessions.get(projectFileKey(target));
       if (session && session.leases > 0) session.coordinator.change(contents);
     },
     /**
@@ -190,13 +200,13 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
     async save(target: FileSaveTarget): Promise<boolean> {
       // Views without an editor, such as a rendered table, hold no session for the draft they show.
       const release = acquire(target, () => {});
-      const saved = await sessions.get(fileSaveKey(target))?.coordinator.save();
+      const saved = await sessions.get(projectFileKey(target))?.coordinator.save();
       release();
       return saved === true;
     },
     /** Drops the file's draft at once, or after the write that is using it. */
     async discard(target: FileSaveTarget): Promise<void> {
-      const key = fileSaveKey(target);
+      const key = projectFileKey(target);
       const release = acquire(target, () => {});
       const coordinator = sessions.get(key)?.coordinator;
       while (coordinator?.isSaving) await coordinator.writeEnd();
@@ -207,10 +217,6 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       release();
     },
   };
-}
-
-function fileSaveKey({ environmentId, cwd, relativePath }: FileSaveTarget): string {
-  return `${environmentId}\u0000${cwd}\u0000${relativePath}`;
 }
 
 const isFilesystemWriteFileError = Schema.is(FilesystemWriteFileError);
@@ -229,11 +235,18 @@ function saveFailureReason(error: unknown): string | null {
     : thrownErrorMessage(error, m);
 }
 
-/** The host files with unsaved edits by `hostFileKey`, so each tab that shows one can say so. */
-const unsavedHostFilesAtom = Atom.make<ReadonlyMap<string, FileSaveTarget>>(new Map()).pipe(
+const unsavedTargetsAtom = Atom.make<ReadonlyMap<string, FileSaveTarget>>(new Map()).pipe(
   Atom.keepAlive,
   Atom.withLabel("unsaved-host-files"),
 );
+
+/** Null while nothing is unsaved, so the panel does not follow every file read until then. */
+const unsavedHostFilesAtom = Atom.make((get): UnsavedHostFiles | null => {
+  const targets = get(unsavedTargetsAtom);
+  return targets.size === 0
+    ? null
+    : { targets, resolvedFiles: get(projectEnvironment.resolvedFiles) };
+});
 
 const fileSaveSessions = createFileSaveSessions({
   debounceMs: 500,
@@ -261,8 +274,19 @@ const fileSaveSessions = createFileSaveSessions({
           input: { cwd, relativePath, contents },
         });
   },
-  confirm: ({ environmentId, cwd, relativePath }, contents) =>
-    confirmProjectFileQueryData(environmentId, cwd, relativePath, contents),
+  confirm: (target, contents) => {
+    const { environmentId, cwd, relativePath } = target;
+    if (!confirmProjectFileQueryData(environmentId, cwd, relativePath, contents)) return false;
+    // Otherwise a tab of another path would show, and could edit, what the file held before.
+    for (const file of linkedFiles(target, appAtomRegistry.get(projectEnvironment.resolvedFiles))) {
+      showSavedProjectFileQueryData(file.target, {
+        contents,
+        truncated: false,
+        readOnly: file.readOnly,
+      });
+    }
+    return true;
+  },
   reportFailure: (_target, result, onDismissed) => {
     const reason =
       result._tag === "Failure" && !isAtomCommandInterrupted(result)
@@ -278,47 +302,80 @@ const fileSaveSessions = createFileSaveSessions({
   },
   readUnsaved: ({ environmentId, cwd, relativePath }) =>
     getUnsavedProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? null,
-  dropDraft: ({ environmentId, cwd, relativePath }) => {
-    clearProjectFileQueryData(environmentId, cwd, relativePath);
-    appAtomRegistry.refresh(getProjectFileQueryAtom(environmentId, cwd, relativePath));
+  dropDraft: (target) => {
+    clearProjectFileQueryData(target.environmentId, target.cwd, target.relativePath);
+    const linked = linkedFiles(target, appAtomRegistry.get(projectEnvironment.resolvedFiles));
+    for (const file of [target, ...linked.map((entry) => entry.target)]) {
+      appAtomRegistry.refresh(
+        getProjectFileQueryAtom(file.environmentId, file.cwd, file.relativePath),
+      );
+    }
   },
   onManualPendingChange: (target, pending) => {
-    const key = hostFileKey(target.environmentId, target.relativePath);
-    const current = appAtomRegistry.get(unsavedHostFilesAtom);
+    const key = projectFileKey(target);
+    const current = appAtomRegistry.get(unsavedTargetsAtom);
     if (current.has(key) === pending) return;
     const next = new Map(current);
     if (pending) next.set(key, target);
     else next.delete(key);
-    appAtomRegistry.set(unsavedHostFilesAtom, next);
+    appAtomRegistry.set(unsavedTargetsAtom, next);
     if (next.size === 0 || current.size === 0) holdPageForUnsavedChanges(next.size > 0);
   },
 });
 
-export function useHostFileUnsaved(target: FileSaveTarget | null): boolean {
+/**
+ * Where the file that `target` names is read and saved now: `target` itself, unless another path of
+ * the file holds unsaved edits. Edits of a host file come first even in the workspace's own tab of
+ * it, which saves by itself again once they are settled.
+ */
+export function useFileSaveTarget(target: FileSaveTarget): {
+  readonly target: FileSaveTarget;
+  readonly hostFileUnsaved: boolean;
+} {
   const unsaved = useAtomValue(unsavedHostFilesAtom);
-  return (
-    target !== null &&
-    savesManually(target) &&
-    unsaved.has(hostFileKey(target.environmentId, target.relativePath))
+  const draft = useAtomValue(
+    optimisticFileAtom(target.environmentId, target.cwd, target.relativePath),
   );
+  // Edits that still wait to save by themselves are not hidden behind someone else's.
+  const hasOwnDraft = !savesManually(target) && draft?.saved === false;
+  const unsavedTarget =
+    unsaved === null || hasOwnDraft ? undefined : unsavedTargetOf(target, unsaved);
+  return {
+    target:
+      unsavedTarget === undefined || projectFileKey(unsavedTarget) === projectFileKey(target)
+        ? target
+        : unsavedTarget,
+    hostFileUnsaved: unsavedTarget !== undefined,
+  };
 }
 
 /** The tabs among `surfaces` that show a host file with unsaved edits, and what to save for each. */
 export function unsavedHostFileSurfaces(
   environmentId: EnvironmentId,
+  workspaceRoot: string | undefined,
   surfaces: ReadonlyArray<RightPanelSurface>,
 ): ReadonlyArray<{ readonly surfaceId: string; readonly target: FileSaveTarget }> {
-  return matchUnsavedHostFiles(appAtomRegistry.get(unsavedHostFilesAtom), environmentId, surfaces);
+  return matchUnsavedHostFiles(
+    appAtomRegistry.get(unsavedHostFilesAtom),
+    environmentId,
+    workspaceRoot,
+    surfaces,
+  );
 }
 
 function matchUnsavedHostFiles(
-  unsaved: ReadonlyMap<string, FileSaveTarget>,
+  unsaved: UnsavedHostFiles | null,
   environmentId: EnvironmentId,
+  workspaceRoot: string | undefined,
   surfaces: ReadonlyArray<RightPanelSurface>,
 ) {
+  if (unsaved === null || workspaceRoot === undefined) return [];
   return surfaces.flatMap((surface) => {
     if (surface.kind !== "file" || surface.attachment !== undefined) return [];
-    const target = unsaved.get(hostFileKey(environmentId, surface.relativePath));
+    const target = unsavedTargetOf(
+      fileSaveTarget(environmentId, workspaceRoot, surface.relativePath),
+      unsaved,
+    );
     return target === undefined ? [] : [{ surfaceId: surface.id, target }];
   });
 }
@@ -326,11 +383,12 @@ function matchUnsavedHostFiles(
 /** Adds the tabs of unsaved host files, whichever thread or project the edits were made in. */
 export function usePendingFileSurfaceIds(
   environmentId: EnvironmentId,
+  workspaceRoot: string | undefined,
   surfaces: ReadonlyArray<RightPanelSurface>,
   projectSurfaceIds: ReadonlySet<string>,
 ): ReadonlySet<string> {
   const unsaved = useAtomValue(unsavedHostFilesAtom);
-  const hostSurfaceIds = matchUnsavedHostFiles(unsaved, environmentId, surfaces).map(
+  const hostSurfaceIds = matchUnsavedHostFiles(unsaved, environmentId, workspaceRoot, surfaces).map(
     ({ surfaceId }) => surfaceId,
   );
   return hostSurfaceIds.length === 0

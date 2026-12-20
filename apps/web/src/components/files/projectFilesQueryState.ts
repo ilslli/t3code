@@ -16,6 +16,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useFilesystemReadAccess } from "~/state/filesystem";
+import type { OptimisticProjectFileTarget } from "@t3tools/client-runtime/state/projects";
 import { projectEnvironment } from "~/state/projects";
 import { useProjectPathSearch } from "~/state/queries";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
@@ -93,15 +94,16 @@ export function setProjectFileQueryData(
   if (!unsavedFileMounts.has(atom)) {
     unsavedFileMounts.set(atom, appAtomRegistry.mount(atom));
   }
-  appAtomRegistry.set(atom, {
-    saved: false,
-    data: {
-      relativePath,
-      contents,
-      byteLength: new TextEncoder().encode(contents).byteLength,
-      truncated: false,
-    },
-  });
+  appAtomRegistry.set(atom, { saved: false, data: wholeFile(relativePath, contents) });
+}
+
+function wholeFile(relativePath: string, contents: string): ProjectReadFileResult {
+  return {
+    relativePath,
+    contents,
+    byteLength: new TextEncoder().encode(contents).byteLength,
+    truncated: false,
+  };
 }
 
 export function getOptimisticProjectFileQueryData(
@@ -153,6 +155,27 @@ export function confirmProjectFileQueryData(
   appAtomRegistry.refresh(queryAtom);
   releaseUnsavedFile(atom);
   return true;
+}
+
+/**
+ * Shows what another path of this file was just read or saved as, until this path is read again.
+ * Unsaved edits made by this path stay.
+ */
+export function showSavedProjectFileQueryData(
+  { environmentId, cwd, relativePath }: OptimisticProjectFileTarget,
+  file: Pick<ProjectReadFileResult, "contents" | "truncated" | "readOnly"> & {
+    readonly byteLength?: number;
+  },
+): void {
+  const queryAtom = getProjectFileQueryAtom(environmentId, cwd, relativePath);
+  if (getUnsavedProjectFileQueryData(environmentId, cwd, relativePath) === null) {
+    appAtomRegistry.set(optimisticFileAtom(environmentId, cwd, relativePath), {
+      saved: true,
+      data: { ...wholeFile(relativePath, file.contents), ...file },
+      confirmingQuery: queryAtom,
+    });
+  }
+  appAtomRegistry.refresh(queryAtom);
 }
 
 export function resolveProjectFileQueryData(

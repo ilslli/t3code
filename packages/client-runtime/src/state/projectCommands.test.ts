@@ -48,6 +48,7 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
     wait: Effect.void as Effect.Effect<void, ProjectReadFileError>,
     missing: false,
     contents: "old",
+    resolved: {} as Pick<ProjectReadFileResult, "realPath" | "workspacePath">,
   };
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: new BearerConnectionTarget({
@@ -77,6 +78,7 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
                       byteLength,
                       contents: readResponse.contents,
                       truncated: false,
+                      ...readResponse.resolved,
                     },
               );
             }),
@@ -174,6 +176,39 @@ describe("readFile", () => {
       h.readResponse.contents = "saved elsewhere";
       h.registry.mount(query);
       expect(yield* readContents).toBe("saved elsewhere");
+    }),
+  );
+});
+
+describe("resolvedFiles", () => {
+  it.effect("remembers where each path led, and the workspace's own path for the file", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const query = h.commands.readFile({
+        environmentId: ENVIRONMENT_ID,
+        input: { cwd: "/repo", relativePath: "/link/foo" },
+      });
+      const unmount = h.registry.mount(query);
+      const read = () => AtomRegistry.getResult(h.registry, query, { suspendOnWaiting: true });
+      const known = () =>
+        [...h.registry.get(h.commands.resolvedFiles).values()].map(({ target, realPath }) => [
+          target.relativePath,
+          realPath,
+        ]);
+      yield* read();
+      expect(known(), "an older server does not say").toEqual([]);
+
+      h.readResponse.resolved = { realPath: "/repo/foo", workspacePath: "foo" };
+      h.registry.refresh(query);
+      yield* read();
+      h.readResponse.resolved = { realPath: "/elsewhere/foo" };
+      h.registry.refresh(query);
+      yield* read();
+      unmount();
+      expect(known()).toEqual([
+        ["/link/foo", "/elsewhere/foo"],
+        ["foo", "/repo/foo"],
+      ]);
     }),
   );
 });

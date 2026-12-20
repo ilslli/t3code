@@ -1,10 +1,11 @@
+import { projectFileKey } from "@t3tools/client-runtime/state/projects";
 import { EnvironmentId } from "@t3tools/contracts";
 import { Cause } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { createFileSaveSessions, type FileSaveSessionDeps } from "./fileSaveSessions";
-import { type FileSaveTarget, fileSaveTarget } from "./fileSaveTarget";
+import { type FileSaveTarget, fileSaveTarget, unsavedTargetOf } from "./fileSaveTarget";
 
 const target: FileSaveTarget = {
   environmentId: EnvironmentId.make("file-save-sessions"),
@@ -294,18 +295,46 @@ describe("host file save sessions", () => {
     expect(h.writes()).toEqual([[hostFile, "edit"]]);
   });
 
-  it("gives a host file one target everywhere, and a workspace file its own", () => {
+  it("shares unsaved edits between the paths that lead to one file", () => {
     const { environmentId } = target;
-    const inProject = (cwd: string, path: string) => fileSaveTarget(environmentId, cwd, path);
-    expect(inProject("/other", "/etc//app.conf")).toEqual(hostFile);
-    expect(inProject("/etc", "/etc/app.conf")).toEqual({
-      environmentId,
-      cwd: "/etc",
-      relativePath: "app.conf",
-    });
-    expect(inProject("D:\\repo", "c:/Logs/app.log")).toEqual(
-      inProject("C:\\repo", "C:\\logs\\App.log"),
-    );
-    expect(inProject("/workspace", "/etc/APP.conf")).not.toEqual(hostFile);
+    const at = (cwd: string, path: string) => fileSaveTarget(environmentId, cwd, path);
+    const draftFor = (
+      draft: FileSaveTarget,
+      shown: FileSaveTarget,
+      realPaths: ReadonlyArray<readonly [FileSaveTarget, string]> = [],
+    ) =>
+      unsavedTargetOf(shown, {
+        targets: new Map([[projectFileKey(draft), draft]]),
+        resolvedFiles: new Map(
+          realPaths.map(([file, realPath]) => [
+            projectFileKey(file),
+            { target: file, realPath, readOnly: false },
+          ]),
+        ),
+      });
+
+    expect(draftFor(hostFile, at("/other", "/etc//app.conf"))).toBe(hostFile);
+    expect(draftFor(hostFile, at("/etc", "app.conf")), "its thread moved to /etc").toBe(hostFile);
+    expect(draftFor(hostFile, at("/workspace", "/etc/APP.conf"))).toBeUndefined();
+    const log = at("D:\\repo", "c:/Logs/app.log");
+    expect(draftFor(log, at("C:\\repo", "C:\\logs\\App.log"))).toBe(log);
+
+    const link = at("/workspace", "/opt/app/current.conf");
+    expect(draftFor(hostFile, link)).toBeUndefined();
+    expect(draftFor(hostFile, link, [[link, "/etc/app.conf"]])).toBe(hostFile);
+    expect(draftFor(link, hostFile, [[link, "/etc/app.conf"]])).toBe(link);
+    const gitBash = at("D:\\repo", "/c/Logs/app.log");
+    expect(draftFor(log, gitBash, [[gitBash, "C:\\Logs\\app.log"]])).toBe(log);
+
+    const linkedProject = at("/home/dev/repo", "src/app.ts");
+    const edited = at("/workspace", "/data/repo/src/app.ts");
+    const realPath = "/data/repo/src/app.ts";
+    expect(draftFor(edited, linkedProject, [[linkedProject, realPath]])).toBe(edited);
+    expect(
+      draftFor(link, link, [[link, "/etc/rotated.conf"]]),
+      "the link leads elsewhere since the edit",
+    ).toBe(link);
+    const elsewhere = { ...hostFile, environmentId: EnvironmentId.make("another-machine") };
+    expect(draftFor(hostFile, elsewhere)).toBeUndefined();
   });
 });

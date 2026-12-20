@@ -1493,6 +1493,7 @@ export default function ChatView(props: ChatViewProps) {
   >(() => new Map());
   const pendingFileSurfaceIds = usePendingFileSurfaceIds(
     environmentId,
+    workspacePath,
     renderedRightPanelSurfaces,
     activeProjectKey
       ? (pendingFileSurfaceIdsByProject.get(activeProjectKey) ?? EMPTY_PENDING_FILE_SURFACE_IDS)
