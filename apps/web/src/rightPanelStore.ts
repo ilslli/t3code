@@ -12,6 +12,7 @@ import { useClosedViewStore } from "./closedViewStore";
 import { m } from "./i18n/messages";
 import { resolveStorage } from "./lib/storage";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
+import { isHostPath } from "@t3tools/shared/path";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   decodeLinkedThreadSurface,
@@ -24,6 +25,7 @@ import type { ChatFileAttachment } from "./types";
 const RIGHT_PANEL_KINDS = [
   "diff",
   "files",
+  "host-files",
   "file",
   "preview",
   "device",
@@ -68,6 +70,8 @@ export type RightPanelSurface =
       /** Set when breadcrumbs moved a folder browser up to the workspace root. */
       folderTrail?: string;
     }
+  /** The server host's whole file system; stays open beside the files opened from it. */
+  | { id: "host-files"; kind: "host-files" }
   | {
       id: `file:${string}` | `attachment:${string}`;
       kind: "file";
@@ -347,6 +351,8 @@ const singletonSurface = (
       return { id: "diff", kind };
     case "files":
       return { id: "files", kind };
+    case "host-files":
+      return { id: "host-files", kind };
     case "pull-requests":
       return { id: "pull-requests", kind };
     case "subagents":
@@ -1273,8 +1279,11 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               return upsertSurface(current, singletonSurface("files"));
             }
             const relativePath = normalizeWorkspaceFilePath(requestedPath);
+            // A host file has no project tree beside it to stand in for the Files tab.
+            const keepsExplorer =
+              current.activeSurfaceId === "host-files" && isHostPath(relativePath);
             const withoutStandaloneExplorer = current.surfaces.filter(
-              (surface) => surface.kind !== "files",
+              (surface) => keepsExplorer || surface.kind !== "files",
             );
             const surfaceId = `file:${relativePath}` as const;
             const existing = withoutStandaloneExplorer.find(
@@ -1572,6 +1581,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           const surfaces = current.surfaces.filter(
             (surface) =>
               surface.kind !== "files" &&
+              surface.kind !== "host-files" &&
               (surface.kind !== "file" || surface.attachment !== undefined),
           );
           if (surfaces.length === current.surfaces.length) return current;

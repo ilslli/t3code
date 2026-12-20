@@ -6,6 +6,8 @@ import type {
   FilesystemEntryMetadata,
   FilesystemGetMetadataInput,
   FilesystemGetMetadataResult,
+  FilesystemListRootsError,
+  FilesystemListRootsResult,
   ProjectReadFileInput,
   ProjectReadFileResult,
   ProjectWriteFileInput,
@@ -30,6 +32,7 @@ import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
+import { listHostRoots } from "./hostRoots.ts";
 
 const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
 // Reading a file whose bytes never arrive (macOS evicted it to iCloud and the sync is stalled) holds a
@@ -133,6 +136,8 @@ export class WorkspaceFileSystem extends Context.Service<
     readonly getMetadata: (
       input: FilesystemGetMetadataInput,
     ) => Effect.Effect<FilesystemGetMetadataResult>;
+
+    readonly listRoots: () => Effect.Effect<FilesystemListRootsResult, FilesystemListRootsError>;
 
     readonly readFile: (
       input: ProjectReadFileInput,
@@ -696,7 +701,7 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath };
   });
 
-  return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile });
+  return WorkspaceFileSystem.of({ getMetadata, listRoots: listHostRoots, readFile, writeFile });
 });
 
 export const layer = Layer.effect(WorkspaceFileSystem, make);

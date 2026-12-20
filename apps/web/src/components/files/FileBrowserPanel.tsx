@@ -199,10 +199,16 @@ export default function FileBrowserPanel({
     refresh,
     revalidate,
     ready,
-    error,
+    error: directoryError,
+    unreadablePath,
     isPending,
     loadingDirectories,
   } = useDirectoryEntries(environmentId, cwd);
+  // The server names the listing's root, which for a whole host says nothing about the folder.
+  const error =
+    hostFolder && unreadablePath !== null
+      ? gt`Could not read ${{ path: panelPath(unreadablePath) }}. The server may not have permission to open it.`
+      : directoryError;
   const [query, setQuery] = useState("");
   const rebuildingTreeRef = useRef(false);
   const [expandAll, setExpandAll] = useState(false);
@@ -713,6 +719,11 @@ export default function FileBrowserPanel({
         >
           {gt`${{ error: error ?? pathSearch.error }} Click to retry.`}
         </button>
+      ) : null}
+      {hostFolder && query.trim() ? (
+        <div className="px-3 py-1 text-xs text-muted-foreground">
+          <T>Only folders you have opened are searched.</T>
+        </div>
       ) : null}
       {query.trim() && pathSearch.truncated && !pathSearch.isPending ? (
         <div className="px-3 py-1 text-xs text-muted-foreground">

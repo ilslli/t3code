@@ -12169,6 +12169,14 @@
   "d3712f31ab236465": "This file is unavailable.",
   "7cf00bd57f039338": "File",
   "d78cfeb7477ba03b": "This connection cannot read host files.",
+  "e310823bd2dec2e3": "Root directory",
+  "6735ba8d694e500f": [
+    "Could not read ",
+    ["path"],
+    ". The server may not have permission to open it."
+  ],
+  "8793219a0a794e18": "Only folders you have opened are searched.",
+  "d120c5627b350d02": "Update this environment's T3 Code server to browse its root directory.",
   "9fff0b93f46f5dc7": "Open file in preview browser",
   "66d2a0e6e11d4d16": "Hide file explorer",
   "7d27e8133c7cd702": "Show file explorer",

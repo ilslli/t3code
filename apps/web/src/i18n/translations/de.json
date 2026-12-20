@@ -12489,6 +12489,13 @@
   "d3712f31ab236465": "Diese Datei ist nicht verfügbar.",
   "7cf00bd57f039338": "Datei",
   "d78cfeb7477ba03b": "Diese Verbindung kann keine Host-Dateien lesen.",
+  "e310823bd2dec2e3": "Stammverzeichnis",
+  "6735ba8d694e500f": [
+    ["path"],
+    " konnte nicht gelesen werden. Möglicherweise darf der Server es nicht öffnen."
+  ],
+  "8793219a0a794e18": "Es werden nur Ordner durchsucht, die du geöffnet hast.",
+  "d120c5627b350d02": "Aktualisiere den T3-Code-Server dieser Umgebung, um ihr Stammverzeichnis zu durchsuchen.",
   "9fff0b93f46f5dc7": "Datei im Vorschaubrowser öffnen",
   "66d2a0e6e11d4d16": "Datei-Explorer ausblenden",
   "7d27e8133c7cd702": "Datei-Explorer anzeigen",

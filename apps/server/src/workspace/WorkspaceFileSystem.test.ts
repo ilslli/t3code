@@ -144,6 +144,21 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
     );
   });
 
+  describe("listRoots", () => {
+    it.effect("starts at / on a POSIX host and never offers / on Windows", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        expect(
+          yield* service.listRoots().pipe(Effect.provideService(HostProcess.Platform, "linux")),
+        ).toEqual({ roots: [{ path: "/" }] });
+        const error = yield* service
+          .listRoots()
+          .pipe(Effect.provideService(HostProcess.Platform, "win32"), Effect.flip);
+        expect(error._tag).toBe("FilesystemListRootsError");
+      }),
+    );
+  });
+
   describe("readFile", () => {
     it.effect("reads UTF-8 files relative to the workspace root", () =>
       Effect.gen(function* () {

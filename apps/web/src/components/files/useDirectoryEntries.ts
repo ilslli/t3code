@@ -1,8 +1,9 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { EnvironmentId, ProjectEntry } from "@t3tools/contracts";
+import { type EnvironmentId, type ProjectEntry, ProjectListEntriesError } from "@t3tools/contracts";
 import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -11,9 +12,16 @@ import { m } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { projectEnvironment } from "~/state/projects";
 
+const isProjectListEntriesError = Schema.is(ProjectListEntriesError);
+
+interface DirectoryError {
+  readonly message: string;
+  readonly unreadable: boolean;
+}
+
 export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
   const [directories, setDirectories] = useState(new Map<string, readonly ProjectEntry[]>());
-  const [errors, setErrors] = useState(new Map<string, string>());
+  const [errors, setErrors] = useState(new Map<string, DirectoryError>());
   const [pending, setPending] = useState(1);
   const [loadingDirectories, setLoadingDirectories] = useState<ReadonlySet<string>>(
     () => new Set([""]),
@@ -116,10 +124,11 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
           loaded.current.delete(directoryPath);
           const cause = Cause.squash(result.cause);
           setErrors((previous) =>
-            new Map(previous).set(
-              directoryPath,
-              thrownErrorMessage(cause, m) ?? m(msg("Unable to load folder.")),
-            ),
+            new Map(previous).set(directoryPath, {
+              message: thrownErrorMessage(cause, m) ?? m(msg("Unable to load folder.")),
+              unreadable:
+                isProjectListEntriesError(cause) && cause.failure === "directory_list_failed",
+            }),
           );
         }
       })
@@ -217,6 +226,7 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
     }
   };
 
+  const [errorPath, error] = [...errors].find(([path]) => reachableDirectories.has(path)) ?? [];
   return {
     entries,
     load,
@@ -225,6 +235,8 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
     isPending: pending > 0,
     loadingDirectories,
     ready: directories.has(""),
-    error: [...errors].find(([path]) => reachableDirectories.has(path))?.[1] ?? null,
+    error: error?.message ?? null,
+    /** The folder `error` is about, when the server reached the host but could not read it there. */
+    unreadablePath: error?.unreadable === true ? (errorPath ?? null) : null,
   };
 }

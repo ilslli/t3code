@@ -3,6 +3,7 @@ import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
+import { openFileTab } from "./openFileTab";
 import {
   hostRightPanel,
   isPreviewFileSurface,
@@ -554,6 +555,36 @@ describe("rightPanelStore", () => {
         },
       ],
     });
+  });
+
+  it("keeps the root directory beside Files and the host files opened from it", async () => {
+    const store = useRightPanelStore.getState();
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    const ids = () => state().surfaces.map((surface) => surface.id);
+    store.open(refA, "files");
+    store.open(refA, "host-files");
+    store.open(refA, "host-files");
+    expect(ids()).toEqual(["files", "host-files"]);
+
+    openFileTab(refA, "/etc/hosts", "/repo", "preview");
+    expect(ids()).toEqual(["files", "host-files", "file:/etc/hosts"]);
+
+    // A file tab of the workspace brings its own tree, so it still takes the Files tab's place.
+    store.openFile(refA, "src/app.ts");
+    store.activateSurface(refA, "host-files");
+    openFileTab(refA, "/repo/src/app.ts", "/repo", "preview");
+    expect(ids()).toEqual(["host-files", "file:/etc/hosts", "file:src/app.ts"]);
+    expect(state().activeSurfaceId).toBe("file:src/app.ts");
+    openFileTab(refA, "/repo-other/app.ts", "/repo");
+    expect(state().activeSurfaceId).toBe("file:/repo-other/app.ts");
+
+    await reloadRightPanelStore();
+    expect(ids()).toContain("host-files");
+    store.closeSurface(refA, "host-files");
+    expect(ids()).not.toContain("host-files");
+    store.open(refA, "host-files");
+    expect(state().activeSurfaceId).toBe("host-files");
   });
 
   it("reuses a file preview while preserving files opened permanently", () => {

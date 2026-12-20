@@ -90,3 +90,30 @@ export class FilesystemBrowseError extends Schema.TaggedError<FilesystemBrowseEr
     } as any);
   }
 }
+
+export const FilesystemListRootsInput = Schema.Struct({});
+export type FilesystemListRootsInput = typeof FilesystemListRootsInput.Type;
+
+export const FilesystemRoot = Schema.Struct({
+  /** Absolute host path in the server's own spelling, such as `/`. */
+  path: NonBlankString,
+  label: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type FilesystemRoot = typeof FilesystemRoot.Type;
+
+export const FilesystemListRootsResult = Schema.Struct({
+  roots: Schema.Array(FilesystemRoot),
+});
+export type FilesystemListRootsResult = typeof FilesystemListRootsResult.Type;
+
+export class FilesystemListRootsError extends Schema.TaggedError<FilesystemListRootsError>()(
+  "FilesystemListRootsError",
+  {
+    platform: TrimmedNonEmptyString,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return "Failed to list the top-level folders of this machine.";
+  }
+}

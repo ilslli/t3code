@@ -47,6 +47,7 @@ const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
+const HostFilesPanel = lazy(() => import("../files/HostFilesPanel"));
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
 const IssueDetailPanel = lazy(() => trackRequiredChunkLoad(loadIssueDetailPanel));
 const ThreadPullRequestsPanel = lazy(() => trackRequiredChunkLoad(loadThreadPullRequestsPanel));
@@ -307,6 +308,17 @@ export function RightPanelSurfaceContent(props: {
               props.onCloseSurface(surface);
               useRightPanelStore.getState().show(threadRef);
             }}
+          />
+        </Suspense>
+      );
+    case "host-files":
+      return (
+        <Suspense fallback={null}>
+          <HostFilesPanel
+            key={props.environmentId}
+            environmentId={props.environmentId}
+            workspaceMutationId={props.workspaceMutationId}
+            onOpenFile={props.files.onOpenFile}
           />
         </Suspense>
       );

@@ -21,6 +21,7 @@ Open files from agent file links, the file picker, or the Diff pane to read or e
 
 - Supports syntax-highlighted code/JSON, rendered and raw views for Markdown, HTML, CSV, and TSV, PDF previews, and ZIP browsing. Large files open automatically when the app and environment run on the same machine. If a remote file exceeds the preview download limit, select **Load anyway**.
 - Files outside the workspace open read-only.
+- To browse files outside the project, choose **Root directory** from the right panel's **+** menu (web and desktop). It shows the machine the environment runs on, not your own device, and its search covers only folders you have opened. It is not available on Windows hosts yet.
 
 ## Inline review comments
 

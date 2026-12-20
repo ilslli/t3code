@@ -277,6 +277,12 @@ export function createFilesystemEnvironmentAtoms<R, E>(
       idleTtlMs: BROWSE_IDLE_TTL_MS,
       staleTimeMs: 0,
     }),
+    /** The top of the host's file system; a Windows host's drives change as they are plugged in. */
+    listRoots: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:filesystem:list-roots",
+      tag: WS_METHODS.filesystemListRoots,
+      staleTimeMs: 0,
+    }),
     /** Repositories under a folder and in its `.code-workspace` file, read from disk each time. */
     scanFolders: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:workspace:scan-folders",

@@ -12396,6 +12396,14 @@
   "d3712f31ab236465": "Este arquivo não está disponível.",
   "7cf00bd57f039338": "Arquivo",
   "d78cfeb7477ba03b": "Esta conexão não pode ler arquivos do host.",
+  "e310823bd2dec2e3": "Diretório raiz",
+  "6735ba8d694e500f": [
+    "Não foi possível ler ",
+    ["path"],
+    ". O servidor pode não ter permissão para abrir."
+  ],
+  "8793219a0a794e18": "A busca inclui apenas as pastas que você abriu.",
+  "d120c5627b350d02": "Atualize o servidor do T3 Code deste ambiente para navegar pelo diretório raiz.",
   "9fff0b93f46f5dc7": "Abrir o arquivo no navegador de pré-visualização",
   "66d2a0e6e11d4d16": "Ocultar o explorador de arquivos",
   "7d27e8133c7cd702": "Mostrar o explorador de arquivos",
