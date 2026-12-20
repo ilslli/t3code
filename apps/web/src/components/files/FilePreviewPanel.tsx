@@ -91,7 +91,7 @@ import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import type { ChatFileAttachment } from "~/types";
-import { isHostPath } from "@t3tools/shared/path";
+import { isAbsolutePath, isHostPath, isNetworkPath } from "@t3tools/shared/path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -165,7 +165,9 @@ import {
   workspaceAssetResource,
 } from "./filePreviewMode";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
-import { changeFileSaveSession, useFileSaveSession } from "./fileSaveSessions";
+import { HostFileSaveButton } from "./HostFileSaveButton";
+import { changeFileSaveSession, useFileSaveSession, useHostFileUnsaved } from "./fileSaveSessions";
+import { type FileSaveTarget, fileSaveTarget, savesManually } from "./fileSaveTarget";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import {
   getOptimisticProjectFileQueryData,
@@ -1394,7 +1396,7 @@ function EditableFileSurface({
 }
 
 function RenderedMarkdownSurface({
-  environmentId,
+  saveTarget,
   cwd,
   relativePath,
   contents,
@@ -1404,6 +1406,7 @@ function RenderedMarkdownSurface({
   onPendingChange,
 }: Omit<
   EditableFileSurfaceProps,
+  | "environmentId"
   | "resolvedTheme"
   | "composerDraftTarget"
   | "revealLine"
@@ -1412,21 +1415,30 @@ function RenderedMarkdownSurface({
   | "onPostRender"
   | "onEditorChange"
 > & {
+  saveTarget: FileSaveTarget;
   threadRef: ScopedThreadRef;
   readOnly: boolean;
   workspaceMutationId: string | null;
 }) {
-  const saveTarget = { environmentId, cwd, relativePath };
   useFileSaveSession(saveTarget, onPendingChange);
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
   const onTaskListChange = readOnly
     ? undefined
     : ({ markerOffset, checked }: { readonly markerOffset: number; readonly checked: boolean }) => {
         const currentContents =
-          getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? contents;
+          getOptimisticProjectFileQueryData(
+            saveTarget.environmentId,
+            saveTarget.cwd,
+            saveTarget.relativePath,
+          )?.contents ?? contents;
         const nextContents = setMarkdownTaskChecked(currentContents, markerOffset, checked);
         if (nextContents === currentContents) return;
-        setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
+        setProjectFileQueryData(
+          saveTarget.environmentId,
+          saveTarget.cwd,
+          saveTarget.relativePath,
+          nextContents,
+        );
         changeFileSaveSession(saveTarget, nextContents);
       };
 
@@ -1505,7 +1517,8 @@ function FilePreviewPanelContent({
 }: FilePreviewPanelProps) {
   const handlePendingChange = useStableCallback((path: string, pending: boolean) => {
     if (pending) useRightPanelStore.getState().keepFile(threadRef, path);
-    onPendingChange(path, pending);
+    // Tabs learn of an unsaved host file from its draft, which other threads and projects share.
+    if (!isHostPath(path)) onPendingChange(path, pending);
   });
   const relativePath =
     attachment === undefined ? resolveFilePreviewPath(requestedPath, cwd) : requestedPath;
@@ -1564,10 +1577,14 @@ function FilePreviewPanelContent({
   const fileAccess = useFilesystemReadAccess(environmentId, m);
   const { canReadFiles } = fileAccess;
   const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
+  // Attachments and folders keep the target unused; only a file's contents are read or written by it.
+  const saveTarget = fileSaveTarget(environmentId, cwd, relativePath ?? "");
+  const manualSave = attachment === undefined && savesManually(saveTarget);
+  const hostFileUnsaved = useHostFileUnsaved(manualSave ? saveTarget : null);
   const file = useProjectFileQuery(
     environmentId,
-    cwd,
-    relativePath,
+    saveTarget.cwd,
+    relativePath === null ? null : saveTarget.relativePath,
     attachment === undefined && relativePath !== null,
     m,
   );
@@ -1598,6 +1615,15 @@ function FilePreviewPanelContent({
     openedFrom === "host-files" && hostFilesSupported && isHostFile && attachment === undefined
       ? previewPath
       : null;
+  const canEditFile =
+    canWriteFiles &&
+    !file.data?.truncated &&
+    !file.data?.readOnly &&
+    // The server writes host files by absolute path only, so `~/` files stay read-only.
+    (!manualSave ||
+      (hostFilesSupported &&
+        isAbsolutePath(saveTarget.relativePath) &&
+        !isNetworkPath(saveTarget.relativePath)));
   const openFileFromTree = useStableCallback((path: string, tabMode?: FileTabMode) =>
     onOpenFile(path, tabMode, openedFrom),
   );
@@ -1680,11 +1706,9 @@ function FilePreviewPanelContent({
     !isDocument;
   const mayOpenEditor =
     previewPath !== null &&
-    !isHostFile &&
-    canWriteFiles &&
+    attachment === undefined &&
+    canEditFile &&
     file.error === null &&
-    !file.data?.truncated &&
-    !file.data?.readOnly &&
     !isMedia &&
     !isDocument &&
     !renderBrowserFile &&
@@ -1816,7 +1840,7 @@ function FilePreviewPanelContent({
       (isFolder || (!isMedia && !isPdf && !isDocument)) &&
       !selectedFilePending
       ? revisionedQuery(
-          getProjectFileQueryAtom(environmentId, cwd, relativePath),
+          getProjectFileQueryAtom(environmentId, saveTarget.cwd, saveTarget.relativePath),
           workspaceMutationId,
         )
       : NO_FILE_REVISION_ATOM,
@@ -1937,6 +1961,9 @@ function FilePreviewPanelContent({
               />
             </div>
           </ScrollArea>
+          {manualSave && hostFileUnsaved && canEditFile ? (
+            <HostFileSaveButton key={saveTarget.relativePath} target={saveTarget} />
+          ) : null}
           {absolutePath &&
           (environmentId === primaryEnvironmentId ||
             environmentId === hostEnvironmentId ||
@@ -2028,7 +2055,11 @@ function FilePreviewPanelContent({
           ) : null}
         </div>
       ) : null}
-      {relativePath && !attachment && !isHostFile && !canWriteFiles && !fileAccess.isPending ? (
+      {relativePath &&
+      !attachment &&
+      (!isHostFile || hostFileUnsaved) &&
+      !canWriteFiles &&
+      !fileAccess.isPending ? (
         <div className="shrink-0 border-b px-3 py-1.5 text-2xs text-muted-foreground">
           <T>Read-only connection. Unsaved edits are kept until write access returns.</T>
         </div>
@@ -2207,16 +2238,14 @@ function FilePreviewPanelContent({
             ) : isMarkdown && renderMarkdown ? (
               <RenderedMarkdownSurface
                 key={relativePath}
-                environmentId={environmentId}
+                saveTarget={saveTarget}
                 cwd={cwd}
                 relativePath={relativePath}
                 threadRef={threadRef}
                 contents={file.data.contents}
                 // A refresh re-mints embedded images too; their cached URLs keep the old bytes.
                 workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
-                readOnly={
-                  file.data.truncated || file.data.readOnly === true || isHostFile || !canWriteFiles
-                }
+                readOnly={!canEditFile}
                 onPendingChange={handlePendingChange}
               />
             ) : tableDelimiter && renderTable ? (
@@ -2227,10 +2256,7 @@ function FilePreviewPanelContent({
                 truncated={file.data.truncated}
                 delimiter={tableDelimiter}
               />
-            ) : file.data.truncated ||
-              file.data.readOnly === true ||
-              isHostFile ||
-              !canWriteFiles ? (
+            ) : !canEditFile ? (
               <WorkspaceSourcePreview
                 key={`${threadRef.threadId}:${relativePath}`}
                 cwd={cwd}
@@ -2246,8 +2272,8 @@ function FilePreviewPanelContent({
                   key={`${threadRef.threadId}:${relativePath}:${resolvedTheme}`}
                   environmentId={environmentId}
                   projectId={projectId}
-                  cwd={cwd}
-                  relativePath={relativePath}
+                  cwd={saveTarget.cwd}
+                  relativePath={saveTarget.relativePath}
                   composerDraftTarget={composerDraftTarget}
                   contents={file.data.contents}
                   resolvedTheme={resolvedTheme}

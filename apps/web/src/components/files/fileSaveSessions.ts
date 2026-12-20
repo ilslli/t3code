@@ -1,32 +1,36 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { AuthFilesystemWriteScope, type EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthFilesystemWriteScope,
+  type EnvironmentId,
+  FilesystemWriteFileError,
+  type FilesystemWriteFileFailure,
+} from "@t3tools/contracts";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
+import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 import { useEffect } from "react";
 
 import { toastManager } from "~/components/ui/toast";
 import { m } from "~/i18n/messages";
 
+import type { RightPanelSurface } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { projectEnvironment } from "~/state/projects";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "~/state/session";
 
 import { FileSaveCoordinator } from "./fileSaveCoordinator";
+import { type FileSaveTarget, hostFileKey, savesManually } from "./fileSaveTarget";
 import {
   confirmProjectFileQueryData,
   getUnsavedProjectFileQueryData,
 } from "./projectFilesQueryState";
-
-export interface FileSaveTarget {
-  readonly environmentId: EnvironmentId;
-  readonly cwd: string;
-  readonly relativePath: string;
-}
 
 export type FilePendingListener = (relativePath: string, pending: boolean) => void;
 
@@ -50,6 +54,8 @@ export interface FileSaveSessionDeps {
     onDismissed: () => void,
   ) => () => void;
   readonly readUnsaved: (target: FileSaveTarget) => string | null;
+  /** Follows the unsaved state of a file that saves manually, which outlives its session. */
+  readonly onManualPendingChange: (target: FileSaveTarget, pending: boolean) => void;
 }
 
 interface FileSaveSession {
@@ -63,10 +69,9 @@ interface FileSaveSession {
 }
 
 /**
- * One save session, so one ordered write queue, per file. A released session
- * stays open until its flush settles, so a surface rejoining meanwhile reuses
- * it instead of racing the flush. A session that cannot write closes at once,
- * and the next one, or regained write access, resumes the unsaved draft.
+ * One ordered write queue per file. A released session stays open until its flush settles, so a
+ * surface rejoining meanwhile reuses it. One that cannot write closes at once, and the next one, or
+ * regained write access, resumes the draft. A file that `savesManually` is written only by `save`.
  */
 export function createFileSaveSessions(deps: FileSaveSessionDeps) {
   const sessions = new Map<string, FileSaveSession>();
@@ -74,19 +79,23 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
   const visibleFailures = new Map<string, () => void>();
 
   const recover = (target: FileSaveTarget, coordinator: FileSaveCoordinator) => {
-    if (!deps.canPersist(target)) return;
+    // A manual session takes the draft back without writing it, so it needs no write access.
+    if (!savesManually(target) && !deps.canPersist(target)) return;
     const unsaved = deps.readUnsaved(target);
     if (unsaved !== null) coordinator.change(unsaved);
   };
 
   const create = (key: string, target: FileSaveTarget): FileSaveSession => {
     const listeners = new Map<FilePendingListener, number>();
+    const manual = savesManually(target);
     const coordinator: FileSaveCoordinator = new FileSaveCoordinator({
       debounceMs: deps.debounceMs,
+      manual,
       canPersist: () => deps.canPersist(target),
       // The last surface's listeners outlive it: a flush that settles after
       // the session is released still has to clear the pending marker.
       onPendingChange: (pending) => {
+        if (manual) deps.onManualPendingChange(target, pending);
         for (const listener of listeners.keys()) listener(target.relativePath, pending);
       },
       persist: (contents) => deps.persist(target, contents),
@@ -98,8 +107,10 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
         return deps.confirm(target, contents);
       },
       // One visible error per file: a draft that keeps failing while the user types does not stack errors.
+      // A manual save was asked for, so its failure replaces the earlier one.
       onFailed: (result) => {
-        if (visibleFailures.has(key)) return;
+        if (manual) visibleFailures.get(key)?.();
+        else if (visibleFailures.has(key)) return;
         const dismiss = deps.reportFailure(target, result, () => {
           if (visibleFailures.get(key) === dismiss) visibleFailures.delete(key);
         });
@@ -111,13 +122,15 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
         if (session.leases === 0) {
           if (sessions.get(key) === session) sessions.delete(key);
           session.unsubscribeWritable();
-        } else if (coordinator.unconfirmedContents !== null) {
+        } else if (!manual && coordinator.unconfirmedContents !== null) {
           // A surface rejoined while the release flush failed; retry it once.
           recover(target, coordinator);
         }
       },
     });
-    const unsubscribeWritable = deps.subscribeWritable(target, () => recover(target, coordinator));
+    const unsubscribeWritable = manual
+      ? () => {}
+      : deps.subscribeWritable(target, () => recover(target, coordinator));
     const session: FileSaveSession = {
       coordinator,
       listeners,
@@ -164,12 +177,41 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       const session = sessions.get(fileSaveKey(target));
       if (session && session.leases > 0) session.coordinator.change(contents);
     },
+    /** Writes the file's draft now. Resolves once the write succeeded or its failure was reported. */
+    async save(target: FileSaveTarget): Promise<void> {
+      // Views without an editor, such as a rendered table, hold no session for the draft they show.
+      const release = acquire(target, () => {});
+      await sessions.get(fileSaveKey(target))?.coordinator.save();
+      release();
+    },
   };
 }
 
 function fileSaveKey({ environmentId, cwd, relativePath }: FileSaveTarget): string {
   return `${environmentId}\u0000${cwd}\u0000${relativePath}`;
 }
+
+const isFilesystemWriteFileError = Schema.is(FilesystemWriteFileError);
+
+const HOST_WRITE_FAILURES: Record<FilesystemWriteFileFailure, string> = {
+  permission_denied: msg("T3 Code does not have permission to change this file."),
+  not_found: msg("The file no longer exists."),
+  protected_path: msg("This file is protected and cannot be changed here."),
+  not_a_file: msg("The path is a directory or special file, not a regular file."),
+  operation_failed: msg("The file could not be written."),
+};
+
+function saveFailureReason(error: unknown): string | null {
+  return isFilesystemWriteFileError(error)
+    ? m(HOST_WRITE_FAILURES[error.failure])
+    : thrownErrorMessage(error, m);
+}
+
+/** Keys of the host files with unsaved edits, so each tab that shows one can say so. */
+const unsavedHostFilesAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("unsaved-host-files"),
+);
 
 const fileSaveSessions = createFileSaveSessions({
   debounceMs: 500,
@@ -185,17 +227,24 @@ const fileSaveSessions = createFileSaveSessions({
       },
     );
   },
-  persist: ({ environmentId, cwd, relativePath }, contents) =>
-    runAtomCommand(appAtomRegistry, projectEnvironment.writeFile, {
-      environmentId,
-      input: { cwd, relativePath, contents },
-    }),
+  persist: (target, contents) => {
+    const { environmentId, cwd, relativePath } = target;
+    return savesManually(target)
+      ? runAtomCommand(appAtomRegistry, projectEnvironment.writeHostFile, {
+          environmentId,
+          input: { path: relativePath, contents },
+        })
+      : runAtomCommand(appAtomRegistry, projectEnvironment.writeFile, {
+          environmentId,
+          input: { cwd, relativePath, contents },
+        });
+  },
   confirm: ({ environmentId, cwd, relativePath }, contents) =>
     confirmProjectFileQueryData(environmentId, cwd, relativePath, contents),
   reportFailure: (_target, result, onDismissed) => {
     const reason =
       result._tag === "Failure" && !isAtomCommandInterrupted(result)
-        ? thrownErrorMessage(squashAtomCommandFailure(result), m)
+        ? saveFailureReason(squashAtomCommandFailure(result))
         : null;
     const toastId = toastManager.add({
       type: "error",
@@ -207,7 +256,44 @@ const fileSaveSessions = createFileSaveSessions({
   },
   readUnsaved: ({ environmentId, cwd, relativePath }) =>
     getUnsavedProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? null,
+  onManualPendingChange: ({ environmentId, relativePath }, pending) => {
+    const key = hostFileKey(environmentId, relativePath);
+    const current = appAtomRegistry.get(unsavedHostFilesAtom);
+    if (current.has(key) === pending) return;
+    const next = new Set(current);
+    if (pending) next.add(key);
+    else next.delete(key);
+    appAtomRegistry.set(unsavedHostFilesAtom, next);
+  },
 });
+
+export function useHostFileUnsaved(target: FileSaveTarget | null): boolean {
+  const unsaved = useAtomValue(unsavedHostFilesAtom);
+  return (
+    target !== null &&
+    savesManually(target) &&
+    unsaved.has(hostFileKey(target.environmentId, target.relativePath))
+  );
+}
+
+/** Adds the tabs of unsaved host files, whichever thread or project the edits were made in. */
+export function usePendingFileSurfaceIds(
+  environmentId: EnvironmentId,
+  surfaces: ReadonlyArray<RightPanelSurface>,
+  projectSurfaceIds: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const unsaved = useAtomValue(unsavedHostFilesAtom);
+  const hostSurfaceIds = surfaces.flatMap((surface) =>
+    surface.kind === "file" &&
+    surface.attachment === undefined &&
+    unsaved.has(hostFileKey(environmentId, surface.relativePath))
+      ? [surface.id]
+      : [],
+  );
+  return hostSurfaceIds.length === 0
+    ? projectSurfaceIds
+    : new Set([...projectSurfaceIds, ...hostSurfaceIds]);
+}
 
 /** Holds the file's save session while the surface is mounted; the last surface to leave flushes. */
 export function useFileSaveSession(
@@ -223,4 +309,9 @@ export function useFileSaveSession(
 
 export function changeFileSaveSession(target: FileSaveTarget, contents: string): void {
   fileSaveSessions.change(target, contents);
+}
+
+/** Writes a manually saved file's draft; failures are reported and keep the draft. */
+export function saveFileSession(target: FileSaveTarget): Promise<void> {
+  return fileSaveSessions.save(target);
 }

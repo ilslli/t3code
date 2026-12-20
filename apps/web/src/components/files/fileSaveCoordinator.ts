@@ -2,6 +2,8 @@ import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 
 export interface FileSaveCoordinatorOptions<A, E> {
   readonly debounceMs: number;
+  /** Writes only when `save` is called: no debounce, flush, dispose or retry writes the draft. */
+  readonly manual?: boolean;
   readonly canPersist?: () => boolean;
   readonly persist: (contents: string) => Promise<AtomCommandResult<A, E>>;
   readonly onPendingChange: (pending: boolean) => void;
@@ -33,7 +35,15 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
     this.latestRevision += 1;
     this.lastChangeAt = Date.now();
     this.options.onPendingChange(true);
-    this.schedule(this.options.debounceMs);
+    if (!this.options.manual) this.schedule(this.options.debounceMs);
+  }
+
+  /**
+   * Writes the draft as it is now. Edits made while the write runs wait for the next save, and a
+   * call during a write does nothing.
+   */
+  async save(): Promise<void> {
+    if (!this.saving) await this.persistLatest();
   }
 
   /** The newest contents not yet written, which is the last write this coordinator will make. */
@@ -43,6 +53,10 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
 
   /** Writes the newest draft now instead of after the debounce, then any draft queued behind it. */
   flush(): void {
+    if (this.options.manual) {
+      if (!this.saving) this.settle();
+      return;
+    }
     this.clearTimer();
     this.flushing = true;
     this.retryFailedWrite = this.saving;
@@ -52,6 +66,7 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   dispose(): void {
     this.disposed = true;
     this.clearTimer();
+    if (this.options.manual) return;
     this.retryFailedWrite = this.saving;
     if (this.latestRevision > 0) void this.persistLatest();
   }
@@ -91,6 +106,11 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
     }
 
     this.saving = false;
+    if (this.options.manual) {
+      if (confirmed) this.options.onPendingChange(false);
+      this.settle();
+      return;
+    }
     const wroteLatest = revision === this.latestRevision;
     const retry = this.retryFailedWrite && !succeeded && wroteLatest;
     // Keep the retry for the newest draft when an older write finished first.

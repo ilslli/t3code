@@ -12,7 +12,12 @@ import { useClosedViewStore } from "./closedViewStore";
 import { m } from "./i18n/messages";
 import { resolveStorage } from "./lib/storage";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
-import { isHostPath } from "@t3tools/shared/path";
+import {
+  hostFilePathKey,
+  isAbsolutePath,
+  isHostPath,
+  workspaceRelativeFilePath,
+} from "@t3tools/shared/path";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   decodeLinkedThreadSurface,
@@ -310,7 +315,15 @@ interface RightPanelStoreState {
     /** For tabs that closed: the tab that opened each one, to return to when it was active. */
     openerTabIds?: ReadonlyMap<string, string>,
   ) => void;
-  reconcileFileSurfaces: (ref: ScopedThreadRef, workspaceAvailable: boolean) => void;
+  /**
+   * Drops file tabs without a workspace. With `workspaceRoot`, a tab that names a file in it by
+   * absolute path, such as one opened before the thread moved there, becomes the workspace's tab.
+   */
+  reconcileFileSurfaces: (
+    ref: ScopedThreadRef,
+    workspaceAvailable: boolean,
+    workspaceRoot?: string,
+  ) => void;
   /** Drops panel terminals the server listed before, in the same snapshot, and no longer does. */
   reconcileTerminalSurfaces: (
     ref: ScopedThreadRef,
@@ -402,6 +415,15 @@ function normalizeWorkspaceFilePath(requestedPath: string): string {
     ? requestedPath
     : requestedPath.replace(/\/+$/, "") || requestedPath;
 }
+
+/** Compares host paths by the file they name, so `C:\\a` and `c:/a` share a tab. */
+const showsFile = (surface: RightPanelSurface, path: string): surface is FileSurface =>
+  surface.kind === "file" &&
+  surface.attachment === undefined &&
+  (surface.relativePath === path ||
+    (isAbsolutePath(path) &&
+      isAbsolutePath(surface.relativePath) &&
+      hostFilePathKey(surface.relativePath) === hostFilePathKey(path)));
 
 const fileSurface = (
   relativePath: string,
@@ -742,6 +764,31 @@ const withoutTerminal = (
         : entry,
     ),
   };
+};
+
+/** Each tab that names a file of the workspace by absolute path becomes the workspace's own tab. */
+const withWorkspaceFileTabs = (
+  current: ThreadRightPanelState,
+  workspaceRoot: string | undefined,
+): ThreadRightPanelState => {
+  let { surfaces, activeSurfaceId } = current;
+  for (const surface of current.surfaces) {
+    if (surface.kind !== "file" || surface.attachment) continue;
+    if (!isAbsolutePath(surface.relativePath)) continue;
+    const relativePath = workspaceRelativeFilePath(surface.relativePath, workspaceRoot);
+    if (relativePath === null || relativePath === ".") continue;
+    const target = fileSurface(
+      relativePath,
+      surface.revealLine,
+      surface.revealRequestId,
+      surface.tabMode,
+    );
+    surfaces = surfaces.some((entry) => entry.id === target.id)
+      ? surfaces.filter((entry) => entry !== surface)
+      : surfaces.map((entry) => (entry === surface ? target : entry));
+    if (activeSurfaceId === surface.id) activeSurfaceId = target.id;
+  }
+  return surfaces === current.surfaces ? current : { ...current, surfaces, activeSurfaceId };
 };
 
 const activated = (current: ThreadRightPanelState, surfaceId: string): ThreadRightPanelState =>
@@ -1307,16 +1354,13 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             if (requestedPath === ".") {
               return upsertSurface(current, singletonSurface("files"));
             }
-            const relativePath = normalizeWorkspaceFilePath(requestedPath);
+            const normalizedPath = normalizeWorkspaceFilePath(requestedPath);
+            const existing = current.surfaces.find((surface) => showsFile(surface, normalizedPath));
+            const relativePath = existing?.relativePath ?? normalizedPath;
             // The tree beside it is the host's, so it cannot stand in for the Files tab.
             const keepsExplorer = openedFrom === "host-files" && isHostPath(relativePath);
             const withoutStandaloneExplorer = current.surfaces.filter(
               (surface) => keepsExplorer || surface.kind !== "files",
-            );
-            const surfaceId = `file:${relativePath}` as const;
-            const existing = withoutStandaloneExplorer.find(
-              (surface): surface is FileSurface =>
-                surface.id === surfaceId && surface.kind === "file",
             );
             const preview = tabMode === "preview" && (!existing || isPreviewFileSurface(existing));
             const surface = fileSurface(
@@ -1363,10 +1407,10 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       keepFile: (ref, requestedPath) =>
         set((state) => {
           const threadKey = scopedThreadKey(rightPanelHostRef(ref));
-          const surfaceId = `file:${normalizeWorkspaceFilePath(requestedPath)}` as const;
+          const path = normalizeWorkspaceFilePath(requestedPath);
           const existing = state.byThreadKey[threadKey]?.surfaces.find(
             (surface): surface is FileSurface & { tabMode: "preview" } =>
-              surface.id === surfaceId && isPreviewFileSurface(surface),
+              showsFile(surface, path) && isPreviewFileSurface(surface),
           );
           if (!existing) return state;
           const { tabMode: _tabMode, ...kept } = existing;
@@ -1625,9 +1669,15 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         });
         if (next.byThreadKey !== state.byThreadKey) set(next);
       },
-      reconcileFileSurfaces: (ref, workspaceAvailable) => {
-        if (workspaceAvailable) return;
+      reconcileFileSurfaces: (ref, workspaceAvailable, workspaceRoot) => {
         const state = get();
+        if (workspaceAvailable) {
+          const merged = automaticUpdate(state, scopedThreadKey(ref), (current) =>
+            withWorkspaceFileTabs(current, workspaceRoot),
+          );
+          if (merged.byThreadKey !== state.byThreadKey) set(merged);
+          return;
+        }
         const next = automaticUpdate(state, scopedThreadKey(ref), (current) => {
           const surfaces = current.surfaces.filter(
             (surface) =>

@@ -3,11 +3,8 @@ import { Cause } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import {
-  createFileSaveSessions,
-  type FileSaveSessionDeps,
-  type FileSaveTarget,
-} from "./fileSaveSessions";
+import { createFileSaveSessions, type FileSaveSessionDeps } from "./fileSaveSessions";
+import { type FileSaveTarget, fileSaveTarget } from "./fileSaveTarget";
 
 const target: FileSaveTarget = {
   environmentId: EnvironmentId.make("file-save-sessions"),
@@ -27,6 +24,7 @@ function setup() {
   const onPendingChange = vi.fn();
   const dismissFailure = vi.fn();
   const reportFailure = vi.fn<FileSaveSessionDeps["reportFailure"]>(() => dismissFailure);
+  const onManualPendingChange = vi.fn<FileSaveSessionDeps["onManualPendingChange"]>();
   const sessions = createFileSaveSessions({
     debounceMs: 500,
     canPersist: () => state.writable,
@@ -40,6 +38,7 @@ function setup() {
     confirm,
     reportFailure,
     readUnsaved: () => state.unsaved,
+    onManualPendingChange,
   });
   const writes = () => persist.mock.calls.map(([written, contents]) => [written, contents]);
   return {
@@ -50,6 +49,7 @@ function setup() {
     reportFailure,
     dismissFailure,
     onPendingChange,
+    onManualPendingChange,
     writes,
     [Symbol.dispose]: () => vi.useRealTimers(),
   };
@@ -151,5 +151,97 @@ describe("file save sessions", () => {
     await vi.advanceTimersByTimeAsync(500);
     expect(h.writes()).toEqual([[target, "pending edit"]]);
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", false);
+  });
+});
+
+describe("host file save sessions", () => {
+  const hostFile = fileSaveTarget(target.environmentId, "/workspace", "/etc/app.conf");
+
+  it("writes a host file only when it is saved", async () => {
+    using h = setup();
+    const edit = (contents: string) => {
+      h.sessions.change(hostFile, contents);
+      h.state.unsaved = contents;
+    };
+    const release = h.sessions.acquire(hostFile, h.onPendingChange);
+    edit("typed");
+    await vi.runAllTimersAsync();
+    release();
+    await vi.runAllTimersAsync();
+
+    h.state.writable = false;
+    h.sessions.acquire(hostFile, h.onPendingChange);
+    expect(h.onPendingChange).toHaveBeenLastCalledWith("/etc/app.conf", true);
+    h.state.writable = true;
+    for (const onWritable of h.state.onWritable) onWritable();
+    await vi.runAllTimersAsync();
+    expect(h.writes()).toEqual([]);
+    expect(h.onManualPendingChange).toHaveBeenLastCalledWith(hostFile, true);
+
+    await h.sessions.save(hostFile);
+    await vi.runAllTimersAsync();
+    expect(h.writes()).toEqual([[hostFile, "typed"]]);
+    expect(h.onManualPendingChange).toHaveBeenLastCalledWith(hostFile, false);
+  });
+
+  it("leaves edits made during a save for the next one", async () => {
+    using h = setup();
+    let finishWrite = () => {};
+    h.persist.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishWrite = () => resolve(AsyncResult.success(undefined));
+        }),
+    );
+    h.confirm.mockImplementation((_target, contents) => contents === h.state.unsaved);
+    const release = h.sessions.acquire(hostFile, h.onPendingChange);
+    h.sessions.change(hostFile, "saved");
+    const saving = h.sessions.save(hostFile);
+    h.sessions.change(hostFile, "half-typ");
+    h.state.unsaved = "half-typ";
+    release();
+    finishWrite();
+    await saving;
+    await vi.runAllTimersAsync();
+    expect(h.writes()).toEqual([[hostFile, "saved"]]);
+    expect(h.onManualPendingChange).toHaveBeenLastCalledWith(hostFile, true);
+  });
+
+  it("keeps the draft after a failed save, and reports each failure", async () => {
+    using h = setup();
+    const failure = AsyncResult.failure(Cause.fail("permission denied"));
+    h.persist.mockResolvedValueOnce(failure).mockResolvedValueOnce(failure);
+    h.sessions.acquire(hostFile, h.onPendingChange);
+    h.sessions.change(hostFile, "edit");
+    await h.sessions.save(hostFile);
+    await vi.runAllTimersAsync();
+    expect(h.writes()).toHaveLength(1);
+    expect(h.onManualPendingChange).toHaveBeenLastCalledWith(hostFile, true);
+
+    await h.sessions.save(hostFile);
+    expect(h.dismissFailure).toHaveBeenCalledOnce();
+    expect(h.reportFailure).toHaveBeenCalledTimes(2);
+    await h.sessions.save(hostFile);
+    expect(h.writes()).toEqual([
+      [hostFile, "edit"],
+      [hostFile, "edit"],
+      [hostFile, "edit"],
+    ]);
+    expect(h.onManualPendingChange).toHaveBeenLastCalledWith(hostFile, false);
+  });
+
+  it("gives a host file one target everywhere, and a workspace file its own", () => {
+    const { environmentId } = target;
+    const inProject = (cwd: string, path: string) => fileSaveTarget(environmentId, cwd, path);
+    expect(inProject("/other", "/etc//app.conf")).toEqual(hostFile);
+    expect(inProject("/etc", "/etc/app.conf")).toEqual({
+      environmentId,
+      cwd: "/etc",
+      relativePath: "app.conf",
+    });
+    expect(inProject("D:\\repo", "c:/Logs/app.log")).toEqual(
+      inProject("C:\\repo", "C:\\logs\\App.log"),
+    );
+    expect(inProject("/workspace", "/etc/APP.conf")).not.toEqual(hostFile);
   });
 });

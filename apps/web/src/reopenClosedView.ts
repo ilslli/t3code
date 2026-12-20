@@ -1,8 +1,10 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 
 import type { OpenPreviewMutation } from "./browser/openFileInPreview";
 import type { ClosedView, ClosedViewEntry } from "./closedViewStore";
 import { openPreviewSession } from "./components/preview/openPreviewSession";
+import { readPanelWorkspaceRoot } from "./openFileTab";
 import {
   rightPanelHostRef,
   type RightPanelSurface,
@@ -132,7 +134,8 @@ export async function reopenClosedView(
       else {
         panels.openFile(
           ref,
-          surface.relativePath,
+          workspaceRelativeFilePath(surface.relativePath, readPanelWorkspaceRoot(ref)) ??
+            surface.relativePath,
           surface.revealLine ?? undefined,
           "kept",
           surface.openedFrom,

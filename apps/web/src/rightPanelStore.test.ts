@@ -954,6 +954,30 @@ describe("rightPanelStore", () => {
     expect(writes).toBe(0);
   });
 
+  it("gives one host file one tab, and a workspace file its Files tab", () => {
+    const store = useRightPanelStore.getState();
+    const tabs = () => {
+      const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+      return { active: panel.activeSurfaceId, ids: panel.surfaces.map((surface) => surface.id) };
+    };
+    openFileTab(refA, "C:\\logs\\app.log", "D:\\repo", "preview");
+    openFileTab(refA, "c:/Logs/app.log", "D:\\repo", "preview");
+    expect(tabs()).toEqual({
+      active: "file:C:\\logs\\app.log",
+      ids: ["file:C:\\logs\\app.log"],
+    });
+    store.keepFile(refA, "c:/logs/app.log");
+    openFileTab(refA, "D:\\worktree\\src\\a.ts", "D:\\repo");
+    openFileTab(refA, "src/b.ts", "D:\\repo");
+    openFileTab(refA, "d:/worktree/src/b.ts", "D:\\repo");
+
+    store.reconcileFileSurfaces(refA, true, "D:\\worktree");
+    expect(tabs()).toEqual({
+      active: "file:src/b.ts",
+      ids: ["file:C:\\logs\\app.log", "file:src/a.ts", "file:src/b.ts"],
+    });
+  });
+
   it("skips the store write when file reconciliation changes nothing", () => {
     const store = useRightPanelStore.getState();
     store.open(refA, "diff");

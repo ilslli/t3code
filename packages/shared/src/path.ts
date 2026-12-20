@@ -206,6 +206,22 @@ export function isAbsolutePath(value: string): boolean {
   return value.startsWith("/") || isWindowsAbsolutePath(value);
 }
 
+/**
+ * One key for the spellings of an absolute path that certainly name the same file: repeated
+ * separators, `.` segments and, on a Windows drive, letter case and either separator. `..` stays,
+ * since after a symlink only the host can resolve it.
+ */
+export function hostFilePathKey(path: string): string {
+  // `//server` is not `/server`.
+  if (isNetworkPath(path)) return path;
+  const windowsPath = isWindowsDrivePath(path);
+  const key = path
+    .split(windowsPath ? /[\\/]/ : "/")
+    .filter((segment, index) => index === 0 || (segment !== "" && segment !== "."))
+    .join(windowsPath ? "\\" : "/");
+  return windowsPath ? key.toLowerCase() : key;
+}
+
 /** Both ~/ and ~\ home prefixes are expanded by the destination server. */
 export function isHostPath(value: string): boolean {
   return isAbsolutePath(value) || value.startsWith("~/") || value.startsWith("~\\");
