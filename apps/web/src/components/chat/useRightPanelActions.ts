@@ -29,6 +29,7 @@ import {
   selectSelectedRightPanelSurface,
   selectThreadPanelOpen,
   selectThreadRightPanelState,
+  type FileOrigin,
   type FileTabMode,
   type RightPanelSurface,
   useRightPanelStore,
@@ -212,9 +213,13 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().open(activeThreadRef, "device");
   };
   const addDeviceSurfaceStable = useStableCallback(addDeviceSurface);
-  const openFileSurface = (relativePath: string, tabMode?: FileTabMode) => {
+  const openFileSurface = (
+    relativePath: string,
+    tabMode?: FileTabMode,
+    openedFrom?: FileOrigin,
+  ) => {
     if (!activeThreadRef || !activeProject) return;
-    openFileTab(activeThreadRef, relativePath, activeWorkspaceRoot, tabMode);
+    openFileTab(activeThreadRef, relativePath, activeWorkspaceRoot, tabMode, openedFrom);
   };
   const openFileSurfaceStable = useStableCallback(openFileSurface);
   const keepFileSurface = (relativePath: string) => {

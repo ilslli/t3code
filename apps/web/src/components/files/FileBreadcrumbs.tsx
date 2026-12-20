@@ -37,6 +37,8 @@ interface FileBreadcrumbsProps {
   readonly environmentId: EnvironmentId;
   /** Navigates to a folder; an empty path is the workspace root. */
   readonly onNavigateFolder: (relativePath: string) => void;
+  /** Opens the level above every host folder; null where the server cannot list it. */
+  readonly onNavigateHostRoot: (() => void) | null;
   readonly onOpenFile: (relativePath: string) => void;
   readonly projectName: string;
   /** Current path; an empty path is the workspace root. */
@@ -315,6 +317,12 @@ export function FileBreadcrumbs(props: FileBreadcrumbsProps) {
       <ol className="flex items-center">
         {breadcrumbs.map((crumb, index) => {
           const current = index === currentIndex;
+          const navigate =
+            crumb.kind === "host-root"
+              ? props.onNavigateHostRoot
+              : hostPath && !isListableHostFolder(crumb.path)
+                ? null
+                : props.onNavigateFolder;
           return (
             <li
               key={crumb.path || "project"}
@@ -330,13 +338,13 @@ export function FileBreadcrumbs(props: FileBreadcrumbsProps) {
                     pathLabel={crumb.path || props.projectName}
                   />
                 </span>
-              ) : hostPath && !isListableHostFolder(crumb.path) ? (
+              ) : navigate === null ? (
                 <BreadcrumbLabel label={crumb.label} pathLabel={crumb.path} />
               ) : (
                 <FolderBreadcrumb
                   crumb={crumb}
                   descendant={index > currentIndex}
-                  onNavigate={props.onNavigateFolder}
+                  onNavigate={navigate}
                   projectName={props.projectName}
                 />
               )}

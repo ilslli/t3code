@@ -4,9 +4,10 @@ import { T, useGT, useMessages } from "gt-react";
 import { useHostFilesSupported } from "~/components/chat/hostFilesSurface";
 import { Spinner } from "~/components/ui/spinner";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
-import type { FileTabMode } from "~/rightPanelStore";
+import type { FileOrigin, FileTabMode } from "~/rightPanelStore";
 import { filesystemEnvironment, useFilesystemReadAccess } from "~/state/filesystem";
 import { useEnvironmentQuery } from "~/state/query";
+import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 
 import FileBrowserPanel from "./FileBrowserPanel";
 import { RENDER_MARKDOWN_STORAGE_KEY } from "./filePreviewMode";
@@ -17,9 +18,15 @@ import * as Schema from "effect/Schema";
 export default function HostFilesPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly workspaceMutationId: string | null;
-  readonly onOpenFile: (path: string, tabMode?: FileTabMode) => void;
+  readonly onOpenFile: (path: string, tabMode?: FileTabMode, openedFrom?: FileOrigin) => void;
+  /** The open host file, when this tree stands beside it instead of filling its own tab. */
+  readonly openFile?: {
+    readonly path: string;
+    readonly revealId: number;
+    readonly onRefresh: () => void;
+  };
 }) {
-  const { environmentId, onOpenFile } = props;
+  const { environmentId, onOpenFile, openFile } = props;
   const gt = useGT();
   const messages = useMessages();
   const supported = useHostFilesSupported(environmentId);
@@ -70,15 +77,16 @@ export default function HostFilesPanel(props: {
       cwd={root.path}
       projectName={root.label ?? root.path}
       hostFolder
-      selectedPath={null}
-      selectedPathRevealId={0}
-      onOpenFile={onOpenFile}
+      selectedPath={openFile ? workspaceRelativeFilePath(openFile.path, root.path) : null}
+      selectedPathRevealId={openFile?.revealId ?? 0}
+      onOpenFile={(path, tabMode) => onOpenFile(path, tabMode, "host-files")}
       onOpenFilePreview={(path) => {
         setRenderMarkdownPreferred(true);
-        onOpenFile(path);
+        onOpenFile(path, "kept", "host-files");
       }}
-      answersPanelFind
+      answersPanelFind={openFile === undefined}
       workspaceMutationId={props.workspaceMutationId}
+      {...(openFile ? { onRefreshSelectedFile: openFile.onRefresh } : {})}
     />
   );
 }

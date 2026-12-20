@@ -21,6 +21,7 @@ import type { ShortcutMatchContext } from "../../keybindings";
 import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import {
+  type FileOrigin,
   type FileTabMode,
   type RightPanelSurface,
   useRightPanelStore,
@@ -74,7 +75,11 @@ interface RightPanelFileProps {
   readonly workspaceRoot: string | undefined;
   readonly availableEditors: ReadonlyArray<EditorId>;
   readonly pendingSurfaceIds: ReadonlySet<string>;
-  readonly onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
+  readonly onOpenFile: (
+    relativePath: string,
+    tabMode?: FileTabMode,
+    openedFrom?: FileOrigin,
+  ) => void;
   readonly onPendingChange: (relativePath: string, pending: boolean) => void;
 }
 
@@ -354,6 +359,7 @@ export function RightPanelSurfaceContent(props: {
                 .navigateFolder(threadRef, surface.id, relativePath, folderTrail, keepSource)
             }
             folderTrail={surface.folderTrail}
+            openedFrom={surface.kind === "file" ? surface.openedFrom : undefined}
             onPendingChange={files.onPendingChange}
             selectedFilePending={surface.kind === "file" && files.pendingSurfaceIds.has(surface.id)}
             workspaceMutationId={props.workspaceMutationId}

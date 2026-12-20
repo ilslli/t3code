@@ -44,6 +44,9 @@ export type PullRequestDetailTab = "summary" | "guide" | "timeline" | "code";
 
 export type FileTabMode = "preview" | "kept";
 
+/** The panel a host file was opened from; its own tree stays beside the file. */
+export type FileOrigin = "host-files";
+
 export interface DeviceTabTarget {
   hostId: string;
   deviceId: string;
@@ -82,6 +85,8 @@ export type RightPanelSurface =
       attachment?: ChatFileAttachment;
       /** Deepest workspace path retained for navigating back down after moving up. */
       folderTrail?: string;
+      /** Absent for a host file opened any other way, such as from a chat link. */
+      openedFrom?: FileOrigin;
     }
   | {
       id: `pull-request:${string}`;
@@ -230,13 +235,14 @@ interface RightPanelStoreState {
     relativePath: string,
     line?: number,
     tabMode?: FileTabMode,
+    openedFrom?: FileOrigin,
   ) => void;
   keepFile: (ref: ScopedThreadRef, relativePath: string) => void;
-  /** Moves in place; "" opens the root explorer. folderTrail keeps the return path; keepSource opens beside the source. */
+  /** Moves in place; "" opens the root explorer, null the host's root directory. folderTrail keeps the return path; keepSource opens beside the source. */
   navigateFolder: (
     ref: ScopedThreadRef,
     surfaceId: string,
-    relativePath: string,
+    relativePath: string | null,
     folderTrail: string,
     keepSource?: boolean,
   ) => void;
@@ -389,6 +395,7 @@ const fileSurface = (
   revealLine: number | null,
   revealRequestId: number,
   tabMode?: FileTabMode,
+  openedFrom?: FileOrigin,
 ): FileSurface => ({
   id: `file:${relativePath}`,
   kind: "file",
@@ -396,6 +403,7 @@ const fileSurface = (
   revealLine,
   revealRequestId,
   ...(tabMode === "preview" ? { tabMode: "preview" } : {}),
+  ...(openedFrom === "host-files" && isHostPath(relativePath) ? { openedFrom } : {}),
 });
 
 const attachmentSurface = (attachment: ChatFileAttachment): RightPanelSurface => ({
@@ -792,7 +800,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         surface.revealRequestId >= 0
                           ? surface.revealRequestId
                           : 0;
-                      const { tabMode, ...rest } = surface;
+                      const { tabMode, openedFrom, ...rest } = surface;
                       return [
                         {
                           ...rest,
@@ -804,6 +812,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                           rest.id.startsWith("file:")
                             ? { tabMode: "preview" as const }
                             : {}),
+                          ...(openedFrom === "host-files" ? { openedFrom } : {}),
                         },
                       ];
                     }
@@ -1272,16 +1281,15 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           }));
         }),
-      openFile: (ref, requestedPath, line, tabMode = "kept") =>
+      openFile: (ref, requestedPath, line, tabMode = "kept", openedFrom) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             if (requestedPath === ".") {
               return upsertSurface(current, singletonSurface("files"));
             }
             const relativePath = normalizeWorkspaceFilePath(requestedPath);
-            // A host file has no project tree beside it to stand in for the Files tab.
-            const keepsExplorer =
-              current.activeSurfaceId === "host-files" && isHostPath(relativePath);
+            // The tree beside it is the host's, so it cannot stand in for the Files tab.
+            const keepsExplorer = openedFrom === "host-files" && isHostPath(relativePath);
             const withoutStandaloneExplorer = current.surfaces.filter(
               (surface) => keepsExplorer || surface.kind !== "files",
             );
@@ -1296,6 +1304,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               normalizeRevealLine(line),
               ++lastFileRevealRequestId,
               preview ? "preview" : "kept",
+              openedFrom,
             );
             const previewIndex = preview
               ? withoutStandaloneExplorer.findIndex(isPreviewFileSurface)
@@ -1338,12 +1347,15 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           userAction(state, scopedThreadKey(ref), (current) => {
             const index = current.surfaces.findIndex((surface) => surface.id === surfaceId);
             if (index < 0) return current;
+            const source = current.surfaces[index]!;
+            const openedFrom = source.kind === "file" ? source.openedFrom : undefined;
             const trail = folderTrail === relativePath ? {} : { folderTrail };
             const target: RightPanelSurface =
-              relativePath === ""
-                ? { ...singletonSurface("files"), ...trail }
-                : { ...fileSurface(relativePath, null, 1), ...trail };
-            const source = current.surfaces[index]!;
+              relativePath === null
+                ? singletonSurface("host-files")
+                : relativePath === ""
+                  ? { ...singletonSurface("files"), ...trail }
+                  : { ...fileSurface(relativePath, null, 1, undefined, openedFrom), ...trail };
             const existing = current.surfaces.some(
               (surface, i) => i !== index && surface.id === target.id,
             );
@@ -1352,7 +1364,10 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 const kept = keepSource ? [source] : [];
                 return existing ? kept : [...kept, target];
               }
-              return !existing && target.kind === "file" && surface.kind === "files"
+              return !existing &&
+                target.kind === "file" &&
+                target.openedFrom === undefined &&
+                surface.kind === "files"
                 ? []
                 : [surface];
             });

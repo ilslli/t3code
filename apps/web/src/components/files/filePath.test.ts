@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { fileBreadcrumbChildren, fileBreadcrumbs } from "./filePath";
+import { fileBreadcrumbChildren, fileBreadcrumbs, trailChildOf } from "./filePath";
 
 describe("fileBreadcrumbs", () => {
   it("starts host paths outside the workspace at the filesystem root", () => {
     expect(fileBreadcrumbs("t3code", "/tmp/t3-cleanup/report.md")).toEqual([
+      { label: "/", path: "/", kind: "host-root" },
       { label: "tmp", path: "/tmp", kind: "directory" },
       { label: "t3-cleanup", path: "/tmp/t3-cleanup", kind: "directory" },
       { label: "report.md", path: "/tmp/t3-cleanup/report.md", kind: "file" },
@@ -19,6 +20,8 @@ describe("fileBreadcrumbs", () => {
       "\\\\server\\share",
       "\\\\server\\share\\report.md",
     ]);
+    expect(fileBreadcrumbs("t3code", "/")).toEqual([{ label: "/", path: "/", kind: "host-root" }]);
+    expect(trailChildOf("/", "/tmp/t3-cleanup/report.md")).toBe("tmp");
   });
 });
 

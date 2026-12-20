@@ -4,11 +4,17 @@ import { isWindowsAbsolutePath, isHostPath } from "@t3tools/shared/path";
 export interface FileBreadcrumb {
   label: string;
   path: string;
-  kind: "project" | "directory" | "file";
+  /** `host-root` is the level the Root directory tab lists, above every other host folder. */
+  kind: "project" | "host-root" | "directory" | "file";
 }
 
 export interface FileBreadcrumbChild extends ProjectEntry {
   label: string;
+}
+
+/** Null where paths alone do not name a root level: below a Windows drive or the home folder. */
+function hostRootBreadcrumb(hostPath: string): FileBreadcrumb | null {
+  return hostPath.startsWith("/") ? { label: "/", path: "/", kind: "host-root" } : null;
 }
 
 export function fileBreadcrumbs(projectName: string, relativePath: string): FileBreadcrumb[] {
@@ -20,8 +26,11 @@ export function fileBreadcrumbs(projectName: string, relativePath: string): File
   const homePath = relativePath.startsWith("~\\") ? `~/${relativePath.slice(2)}` : relativePath;
   const parts = homePath.split(windowsPath ? /[\\/]/ : "/").filter(Boolean);
   const root = relativePath.startsWith("\\\\") ? "\\\\" : relativePath.startsWith("/") ? "/" : "";
+  const first: FileBreadcrumb | null = hostPath
+    ? hostRootBreadcrumb(relativePath)
+    : { label: projectName, path: "", kind: "project" };
   return [
-    ...(hostPath ? [] : [{ label: projectName, path: "", kind: "project" as const }]),
+    ...(first === null ? [] : [first]),
     ...parts.map((part, index) => {
       const path = root + parts.slice(0, index + 1).join(separator);
       return {

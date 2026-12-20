@@ -43,8 +43,13 @@ export function shouldShowFileExplorer(input: {
   readonly relativePath: string | null;
   readonly explorerOpen: boolean;
   readonly attachmentOpen: boolean;
+  /** The host's tree stands beside a file opened from it. */
+  readonly hostTree: boolean;
 }): boolean {
-  if (input.attachmentOpen || (input.relativePath && isHostPath(input.relativePath))) {
+  if (
+    input.attachmentOpen ||
+    (!input.hostTree && input.relativePath && isHostPath(input.relativePath))
+  ) {
     return false;
   }
   return input.explorerOpen || input.relativePath === null;

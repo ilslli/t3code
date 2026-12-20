@@ -567,14 +567,15 @@ describe("rightPanelStore", () => {
     store.open(refA, "host-files");
     expect(ids()).toEqual(["files", "host-files"]);
 
-    openFileTab(refA, "/etc/hosts", "/repo", "preview");
-    expect(ids()).toEqual(["files", "host-files", "file:/etc/hosts"]);
+    openFileTab(refA, "/etc/hosts", "/repo", "preview", "host-files");
+    openFileTab(refA, "/etc/fstab", "/repo", "preview", "host-files");
+    expect(ids()).toEqual(["files", "host-files", "file:/etc/fstab"]);
 
     // A file tab of the workspace brings its own tree, so it still takes the Files tab's place.
     store.openFile(refA, "src/app.ts");
     store.activateSurface(refA, "host-files");
-    openFileTab(refA, "/repo/src/app.ts", "/repo", "preview");
-    expect(ids()).toEqual(["host-files", "file:/etc/hosts", "file:src/app.ts"]);
+    openFileTab(refA, "/repo/src/app.ts", "/repo", "preview", "host-files");
+    expect(ids()).toEqual(["host-files", "file:/etc/fstab", "file:src/app.ts"]);
     expect(state().activeSurfaceId).toBe("file:src/app.ts");
     openFileTab(refA, "/repo-other/app.ts", "/repo");
     expect(state().activeSurfaceId).toBe("file:/repo-other/app.ts");
@@ -585,6 +586,49 @@ describe("rightPanelStore", () => {
     expect(ids()).not.toContain("host-files");
     store.open(refA, "host-files");
     expect(state().activeSurfaceId).toBe("host-files");
+  });
+
+  it("remembers which host files were opened from the root directory", async () => {
+    const store = useRightPanelStore.getState();
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    const origins = () =>
+      state().surfaces.map((surface) => [
+        surface.id,
+        surface.kind === "file" ? surface.openedFrom : undefined,
+      ]);
+    store.open(refA, "host-files");
+    openFileTab(refA, "/etc/nginx/nginx.conf", "/repo", "preview", "host-files");
+    store.keepFile(refA, "/etc/nginx/nginx.conf");
+    openFileTab(refA, "/repo/src/app.ts", "/repo", "kept", "host-files");
+    store.openFile(refA, "/var/log/linked.log");
+    await reloadRightPanelStore();
+    expect(origins()).toEqual([
+      ["host-files", undefined],
+      ["file:/etc/nginx/nginx.conf", "host-files"],
+      ["file:src/app.ts", undefined],
+      ["file:/var/log/linked.log", undefined],
+    ]);
+
+    // Breadcrumbs stay in the root directory the file came from, up to the root itself.
+    store.closeSurface(refA, "host-files");
+    store.navigateFolder(refA, "file:/etc/nginx/nginx.conf", "/etc", "/etc/nginx/nginx.conf", true);
+    expect(origins()[1]).toEqual(["file:/etc", "host-files"]);
+    store.navigateFolder(refA, "file:/etc", null, "/etc/nginx/nginx.conf");
+    expect(origins().map(([id]) => id)).toEqual([
+      "file:/etc/nginx/nginx.conf",
+      "host-files",
+      "file:src/app.ts",
+      "file:/var/log/linked.log",
+    ]);
+    expect(state().activeSurfaceId).toBe("host-files");
+    store.navigateFolder(refA, "file:/var/log/linked.log", null, "/var/log/linked.log", true);
+    expect(origins().filter(([id]) => id === "host-files")).toHaveLength(1);
+    expect(state().activeSurfaceId).toBe("host-files");
+
+    // The last way a file was opened decides, so a chat link shows it as a link does.
+    store.openFile(refA, "/etc/nginx/nginx.conf");
+    expect(origins()[0]).toEqual(["file:/etc/nginx/nginx.conf", undefined]);
   });
 
   it("reuses a file preview while preserving files opened permanently", () => {

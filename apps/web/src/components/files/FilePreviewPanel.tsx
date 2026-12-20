@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
+import { type FileOrigin, type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
 import {
   DownloadIcon,
   CopyIcon,
@@ -75,6 +75,7 @@ import {
 import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPreview";
 import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
+import { useHostFilesSupported } from "~/components/chat/hostFilesSurface";
 import { OpenInPicker } from "~/components/chat/OpenInPicker";
 import { fileManagerActionForPath } from "~/components/chat/OpenInPicker.logic";
 import { MediaVideoPlayer } from "~/components/media/MediaVideoPlayer";
@@ -114,6 +115,7 @@ import { BrowserDocumentFrame, isPdfPreviewFile } from "./BrowserDocumentFrame";
 import { DelimitedTablePreview } from "./DelimitedTablePreview";
 import { PreviewImage } from "./PreviewImage";
 import FileBrowserPanel from "./FileBrowserPanel";
+import HostFilesPanel from "./HostFilesPanel";
 import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
@@ -190,10 +192,11 @@ interface FilePreviewPanelProps {
   openInShortcutEnabled: boolean;
   revealLine: number | null;
   revealRequestId: number;
-  onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
-  onNavigateFolder: (relativePath: string, folderTrail: string, keepSource: boolean) => void;
+  onOpenFile: (relativePath: string, tabMode?: FileTabMode, openedFrom?: FileOrigin) => void;
+  onNavigateFolder: (relativePath: string | null, folderTrail: string, keepSource: boolean) => void;
   /** Retained descendant breadcrumb path after navigating up; see navigateFolder. */
   folderTrail: string | undefined;
+  openedFrom?: FileOrigin | undefined;
   onPendingChange: (relativePath: string, pending: boolean) => void;
   selectedFilePending: boolean;
   workspaceMutationId: string | null;
@@ -1495,6 +1498,7 @@ function FilePreviewPanelContent({
   onOpenFile,
   onNavigateFolder,
   folderTrail,
+  openedFrom,
   onPendingChange,
   selectedFilePending,
   workspaceMutationId,
@@ -1589,12 +1593,25 @@ function FilePreviewPanelContent({
   });
   // Everything preview-related keys off previewPath; a folder has no preview.
   const previewPath = isFolder ? null : relativePath;
+  const hostFilesSupported = useHostFilesSupported(environmentId);
+  const hostTreePath =
+    openedFrom === "host-files" && hostFilesSupported && isHostFile && attachment === undefined
+      ? previewPath
+      : null;
+  const openFileFromTree = useStableCallback((path: string, tabMode?: FileTabMode) =>
+    onOpenFile(path, tabMode, openedFrom),
+  );
+  const refreshSelectedFile = () => {
+    if (!isDocument && !isPdf && !isMedia) file.refresh();
+    setFileRefreshRevision((value) => value + 1);
+  };
   const [explorerOpen, setExplorerOpen] = useState(initialExplorerOpen);
   const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
   const showExplorer = shouldShowFileExplorer({
     relativePath: previewPath,
     explorerOpen,
     attachmentOpen: attachment !== undefined,
+    hostTree: hostTreePath !== null,
   });
   const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useLocalStorage(
     RENDER_MARKDOWN_STORAGE_KEY,
@@ -1907,6 +1924,11 @@ function FilePreviewPanelContent({
                 cwd={cwd}
                 environmentId={environmentId}
                 onNavigateFolder={navigateToFolder}
+                onNavigateHostRoot={
+                  hostFilesSupported
+                    ? () => onNavigateFolder(null, breadcrumbTrail, !isFolder)
+                    : null
+                }
                 onOpenFile={onOpenFile}
                 projectName={projectName}
                 relativePath={breadcrumbPath}
@@ -1995,7 +2017,7 @@ function FilePreviewPanelContent({
           ) : null}
           {/* Document previews render their actions here instead of a second header row. */}
           <div ref={setDocumentActionsSlot} className="contents" />
-          {!isHostFile && previewPath !== null ? (
+          {(!isHostFile || hostTreePath !== null) && previewPath !== null ? (
             <FileSurfaceAction
               label={explorerOpen ? gt`Hide file explorer` : gt`Show file explorer`}
               pressed={explorerOpen}
@@ -2248,34 +2270,41 @@ function FilePreviewPanelContent({
                 if (event.key === "Enter") focusEditorOnTreeRowClickOrEnter(event);
               }}
             >
-              <FileBrowserPanel
-                key={`${environmentId}:${hostFolderPath ?? cwd}`}
-                environmentId={environmentId}
-                cwd={hostFolderPath ?? cwd}
-                projectName={hostFolderPath ?? projectName}
-                hostFolder={hostFolderPath !== null}
-                selectedPath={
-                  hostFolderPath === null
-                    ? relativePath
-                    : trailChildOf(hostFolderPath, breadcrumbTrail ?? hostFolderPath)
-                }
-                selectedPathRevealId={revealRequestId}
-                onOpenFile={onOpenFile}
-                onOpenFilePreview={(path) => {
-                  setRenderMarkdownPreferred(true);
-                  onOpenFile(path);
-                }}
-                answersPanelFind={!previewPath}
-                workspaceMutationId={workspaceMutationId}
-                {...(previewPath
-                  ? {
-                      onRefreshSelectedFile: () => {
-                        if (!isDocument && !isPdf && !isMedia) file.refresh();
-                        setFileRefreshRevision((value) => value + 1);
-                      },
-                    }
-                  : {})}
-              />
+              {hostTreePath !== null ? (
+                <HostFilesPanel
+                  key={environmentId}
+                  environmentId={environmentId}
+                  workspaceMutationId={workspaceMutationId}
+                  onOpenFile={onOpenFile}
+                  openFile={{
+                    path: hostTreePath,
+                    revealId: revealRequestId,
+                    onRefresh: refreshSelectedFile,
+                  }}
+                />
+              ) : (
+                <FileBrowserPanel
+                  key={`${environmentId}:${hostFolderPath ?? cwd}`}
+                  environmentId={environmentId}
+                  cwd={hostFolderPath ?? cwd}
+                  projectName={hostFolderPath ?? projectName}
+                  hostFolder={hostFolderPath !== null}
+                  selectedPath={
+                    hostFolderPath === null
+                      ? relativePath
+                      : trailChildOf(hostFolderPath, breadcrumbTrail ?? hostFolderPath)
+                  }
+                  selectedPathRevealId={revealRequestId}
+                  onOpenFile={openFileFromTree}
+                  onOpenFilePreview={(path) => {
+                    setRenderMarkdownPreferred(true);
+                    openFileFromTree(path);
+                  }}
+                  answersPanelFind={!previewPath}
+                  workspaceMutationId={workspaceMutationId}
+                  {...(previewPath ? { onRefreshSelectedFile: refreshSelectedFile } : {})}
+                />
+              )}
             </div>
           </FileExplorerPane>
         ) : null}
