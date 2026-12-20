@@ -6850,6 +6850,7 @@
   "32fc3d65c651252d": "Confirmer l’action",
   "ba27d9c3929e12cb": "Cette action nécessite votre confirmation.",
   "e74139c17fab1fa1": "Confirmer",
+  "e58ace32da3bf425": "Abandonner les modifications",
   "4e1e3ca19a39d805": ["Nouvel appareil connecté à ", ["environmentLabel"]],
   "eafabd7f251f7a5b": [
     "Nouvel appareil connecté à ",
@@ -12314,7 +12315,7 @@
   "13d102953829974d": "Impossible de copier le fichier",
   "54367c72c33f08aa": "Attendez la fin du chargement du fichier avant de le copier.",
   "194297f5a3784c22": "Préparation du fichier…",
-  "875b2caa1031dd9a": "Enregistrer le fichier",
+  "aa21e6ecb4091169": "Télécharger le fichier",
   "67f96a9db7400aa3": "Retirer du brouillon",
   "f7aa6eae5fea91c5": "Fermer",
   "d4da469f450b0f5e": [
@@ -12615,6 +12616,13 @@
   "8b66f7a0e87bdd36": "Ajuster à la largeur",
   "7a7a8dede71dc0db": "Rechercher dans le PDF",
   "00599d4c3d46849e": "Rechercher dans le fichier",
+  "aa995c2b9c89aa87": "Enregistrer les modifications de ce fichier avant de le fermer ?",
+  "1fdbdfd39fe6ad48": [
+    "Enregistrer les modifications de ",
+    ["count"],
+    " fichiers avant de les fermer ?"
+  ],
+  "e8eb2d4838d360c9": "Les modifications abandonnées ne peuvent pas être récupérées.",
   "c1c52ebba3cc943a": "Page correspondante suivante",
   "b2c0f3e7631946a4": "Chargement de l’image…",
   "d97b3b273277772c": "Ajuster l’image",

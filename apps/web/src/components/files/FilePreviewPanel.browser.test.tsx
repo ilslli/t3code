@@ -32,6 +32,7 @@ const state = vi.hoisted(() => ({
   openedBrowserUrls: [] as string[],
   diffWorkersReady: true,
   hostFiles: false,
+  diskReads: 0,
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
@@ -170,30 +171,43 @@ vi.mock(import("../DiffWorkerPoolProvider"), () => ({
     <>{state.diffWorkersReady ? children : null}</>
   ),
 }));
-vi.mock(import("./projectFilesQueryState"), async (original) => ({
-  ...(await original()),
-  useProjectFileQuery: () => ({
-    data: state.file,
-    error: null,
-    isPending: false,
-    readError: state.readError,
-    isNotFile: false,
-    isFile: true,
-    refresh: state.fileRefresh,
-  }),
-  getOptimisticProjectFileQueryData: () => state.optimistic,
-  getUnsavedProjectFileQueryData: (_environmentId, _cwd, relativePath) =>
-    state.hostFiles && state.optimistic?.relativePath === relativePath ? state.optimistic : null,
-  setProjectFileQueryData: (
-    _environmentId: EnvironmentId,
-    _cwd: string,
-    relativePath: string,
-    contents: string,
-  ) => {
-    state.optimistic = { relativePath, contents, truncated: false, byteLength: contents.length };
-  },
-  confirmProjectFileQueryData: () => true,
-}));
+vi.mock(import("./projectFilesQueryState"), async (original) => {
+  const actual = await original();
+  const { useAtomValue } = await import("@effect/atom-react");
+  const { Atom } = await import("effect/reactivity");
+  const hostFileRead = Atom.make(() => {
+    state.diskReads += 1;
+    return AsyncResult.initial<ProjectReadFileResult, never>(false);
+  });
+  return {
+    ...actual,
+    getProjectFileQueryAtom: (...file) =>
+      state.hostFiles ? (hostFileRead as never) : actual.getProjectFileQueryAtom(...file),
+    useProjectFileQuery: (environmentId, cwd, relativePath) => {
+      // Host file tests keep the real drafts, over a disk the test controls.
+      const draft = useAtomValue(actual.optimisticFileAtom(environmentId, cwd, relativePath ?? ""));
+      return {
+        data: (state.hostFiles ? draft?.data : null) ?? state.file,
+        error: null,
+        isPending: false,
+        readError: state.readError,
+        isNotFile: false,
+        isFile: true,
+        refresh: state.fileRefresh,
+      };
+    },
+    getOptimisticProjectFileQueryData: (...file) =>
+      state.hostFiles ? actual.getOptimisticProjectFileQueryData(...file) : state.optimistic,
+    getUnsavedProjectFileQueryData: (...file) =>
+      state.hostFiles ? actual.getUnsavedProjectFileQueryData(...file) : null,
+    setProjectFileQueryData: (...edit) => {
+      if (state.hostFiles) return actual.setProjectFileQueryData(...edit);
+      const [, , relativePath, contents] = edit;
+      state.optimistic = { relativePath, contents, truncated: false, byteLength: contents.length };
+    },
+    confirmProjectFileQueryData: () => true,
+  };
+});
 
 import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import { toastManager } from "~/components/ui/toast";
@@ -757,6 +771,72 @@ describe("host file saves", () => {
       input: { path, contents: "- [x] Keep the rest of this file\n" },
     };
     expect(state.writeFile.mock.calls).toEqual([[written], [written]]);
+  });
+
+  it("discards an edit for the file on disk, which undo cannot bring back", async () => {
+    using _settings = setup();
+    state.hostFiles = true;
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const path = "/srv/server.ts";
+    const onDisk = (contents: string) => {
+      state.file = { relativePath: path, contents, byteLength: contents.length, truncated: false };
+    };
+    const editor = () =>
+      [...document.querySelectorAll("*")]
+        .map((element) => element.shadowRoot?.querySelector<HTMLElement>("[data-content]"))
+        .find((content) => content != null);
+    const pageWouldUnload = () =>
+      window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+
+    onDisk("const server = 1;\n");
+    await using screen = await render(inApp(filePreview(path)));
+    await vi.waitFor(() => expect(editor()?.isContentEditable).toBe(true));
+    expect(pageWouldUnload()).toBe(true);
+    await userEvent.click(editor()!);
+    await userEvent.keyboard("edited ");
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("edited"));
+    const discard = screen.getByRole("button", { name: "Discard changes" });
+    await expect.element(discard).toBeVisible();
+    expect(pageWouldUnload(), "a reload would lose the edit").toBe(false);
+
+    onDisk("const server = 2;\n");
+    const readsBefore = state.diskReads;
+    await userEvent.click(discard);
+    await expect.element(discard).not.toBeInTheDocument();
+    expect(state.diskReads).toBeGreaterThan(readsBefore);
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("const server = 2"));
+    expect(editor()?.textContent).not.toContain("edited");
+    expect(pageWouldUnload()).toBe(true);
+
+    editor()!.focus();
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Meta>}z{/Meta}" : "{Control>}z{/Control}",
+    );
+    expect(editor()?.textContent).not.toContain("edited");
+    await expect.element(discard).not.toBeInTheDocument();
+    expect(state.writeFile).not.toHaveBeenCalled();
+  });
+
+  it("does not let an edit be discarded while it is being saved", async () => {
+    using _settings = setup();
+    state.hostFiles = true;
+    let finishWrite = () => {};
+    state.writeFile.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishWrite = () => resolve(AsyncResult.success(undefined));
+        }),
+    );
+    await using screen = await render(
+      inApp(markdownPreview(false, undefined, "/srv/notes/saving.md")),
+    );
+    await userEvent.click(screen.getByRole("checkbox"));
+    const save = screen.getByRole("button", { name: "Save", exact: true });
+    await userEvent.click(save);
+    await expect.element(save).toBeDisabled();
+    await expect.element(screen.getByRole("button", { name: "Discard changes" })).toBeDisabled();
+    finishWrite();
+    await expect.element(save).not.toBeInTheDocument();
   });
 
   it.each([

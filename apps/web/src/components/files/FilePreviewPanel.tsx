@@ -165,7 +165,7 @@ import {
   workspaceAssetResource,
 } from "./filePreviewMode";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
-import { HostFileSaveButton } from "./HostFileSaveButton";
+import { HostFileSaveActions } from "./HostFileSaveActions";
 import { changeFileSaveSession, useFileSaveSession, useHostFileUnsaved } from "./fileSaveSessions";
 import { type FileSaveTarget, fileSaveTarget, savesManually } from "./fileSaveTarget";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
@@ -435,7 +435,7 @@ function WorkspacePdfSaveAction(props: {
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, props.resource);
   return (
     <FileSurfaceAction
-      label={saving ? gt`Preparing file…` : gt`Save file`}
+      label={saving ? gt`Preparing file…` : gt`Download file`}
       disabled={saving}
       onPress={() => {
         setSaving(true);
@@ -1961,8 +1961,12 @@ function FilePreviewPanelContent({
               />
             </div>
           </ScrollArea>
-          {manualSave && hostFileUnsaved && canEditFile ? (
-            <HostFileSaveButton key={saveTarget.relativePath} target={saveTarget} />
+          {manualSave && hostFileUnsaved ? (
+            <HostFileSaveActions
+              key={saveTarget.relativePath}
+              target={saveTarget}
+              canSave={canEditFile}
+            />
           ) : null}
           {absolutePath &&
           (environmentId === primaryEnvironmentId ||
@@ -2038,7 +2042,7 @@ function FilePreviewPanelContent({
             </FileSurfaceAction>
           ) : null}
           {handleSave ? (
-            <FileSurfaceAction label={gt`Save file`} onPress={handleSave}>
+            <FileSurfaceAction label={gt`Download file`} onPress={handleSave}>
               <DownloadIcon className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
@@ -2413,7 +2417,7 @@ function LargeFileActions(props: {
         {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
       </FileSurfaceAction>
       <FileSurfaceAction
-        label={saving ? gt`Preparing file…` : gt`Save file`}
+        label={saving ? gt`Preparing file…` : gt`Download file`}
         disabled={saving}
         onPress={() => {
           setSaving(true);

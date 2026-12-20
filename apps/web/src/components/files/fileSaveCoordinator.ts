@@ -22,6 +22,7 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   private confirmedRevision = 0;
   private lastChangeAt = 0;
   private saving = false;
+  private readonly writeEndListeners: Array<() => void> = [];
   private disposed = false;
   private flushing = false;
   /** Set when the editor flushes or closes during a write, so a failed write of the newest draft is retried once. */
@@ -39,11 +40,29 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   }
 
   /**
-   * Writes the draft as it is now. Edits made while the write runs wait for the next save, and a
-   * call during a write does nothing.
+   * Writes the draft as it is now, after any write that is already running. Resolves with whether
+   * everything is on disk: false after a failure, or when edits were made while the write ran.
    */
-  async save(): Promise<void> {
-    if (!this.saving) await this.persistLatest();
+  async save(): Promise<boolean> {
+    while (this.saving) await this.writeEnd();
+    await this.persistLatest();
+    return this.unconfirmedContents === null;
+  }
+
+  /** Forgets the draft. Wait for `writeEnd` first while `isSaving`. */
+  discard(): void {
+    this.clearTimer();
+    this.confirmedRevision = this.latestRevision;
+    this.options.onPendingChange(false);
+  }
+
+  get isSaving(): boolean {
+    return this.saving;
+  }
+
+  /** Resolves when the write that is running now has succeeded or failed. */
+  writeEnd(): Promise<void> {
+    return new Promise((resolve) => this.writeEndListeners.push(resolve));
   }
 
   /** The newest contents not yet written, which is the last write this coordinator will make. */
@@ -99,13 +118,16 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
     const succeeded = result._tag === "Success";
     let confirmed = false;
     if (succeeded) {
-      this.confirmedRevision = revision;
+      if (!this.options.manual) this.confirmedRevision = revision;
       confirmed = this.options.onConfirmed(contents) !== false;
+      // Only a confirmed manual save counts, or the next one would find nothing to write.
+      if (this.options.manual && confirmed) this.confirmedRevision = this.latestRevision;
     } else {
       this.options.onFailed?.(result);
     }
 
     this.saving = false;
+    for (const resolve of this.writeEndListeners.splice(0)) resolve();
     if (this.options.manual) {
       if (confirmed) this.options.onPendingChange(false);
       this.settle();

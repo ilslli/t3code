@@ -6802,6 +6802,7 @@
   "32fc3d65c651252d": "Confirmar acción",
   "ba27d9c3929e12cb": "Esta acción requiere tu confirmación.",
   "e74139c17fab1fa1": "Confirmar",
+  "e58ace32da3bf425": "Descartar cambios",
   "4e1e3ca19a39d805": ["Nuevo dispositivo conectado a ", ["environmentLabel"]],
   "eafabd7f251f7a5b": [
     "Nuevo dispositivo conectado a ",
@@ -12234,7 +12235,7 @@
   "13d102953829974d": "No se pudo copiar el archivo",
   "54367c72c33f08aa": "Espera a que el archivo termine de cargarse antes de copiarlo.",
   "194297f5a3784c22": "Preparando el archivo…",
-  "875b2caa1031dd9a": "Guardar archivo",
+  "aa21e6ecb4091169": "Descargar archivo",
   "67f96a9db7400aa3": "Quitar del borrador",
   "f7aa6eae5fea91c5": "Cerrar",
   "d4da469f450b0f5e": [
@@ -12535,6 +12536,9 @@
   "8b66f7a0e87bdd36": "Ajustar al ancho",
   "7a7a8dede71dc0db": "Buscar en el PDF",
   "00599d4c3d46849e": "Buscar en el archivo",
+  "aa995c2b9c89aa87": "¿Guardar los cambios de este archivo antes de cerrarlo?",
+  "1fdbdfd39fe6ad48": ["¿Guardar los cambios de ", ["count"], " archivos antes de cerrarlos?"],
+  "e8eb2d4838d360c9": "Los cambios descartados no se pueden recuperar.",
   "c1c52ebba3cc943a": "Siguiente página con coincidencias",
   "b2c0f3e7631946a4": "Cargando la imagen…",
   "d97b3b273277772c": "Ajustar imagen",

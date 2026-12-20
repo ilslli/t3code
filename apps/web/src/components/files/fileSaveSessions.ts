@@ -28,9 +28,12 @@ import { environmentSession, readEnvironmentScope, sessionHasScope } from "~/sta
 import { FileSaveCoordinator } from "./fileSaveCoordinator";
 import { type FileSaveTarget, hostFileKey, savesManually } from "./fileSaveTarget";
 import {
+  clearProjectFileQueryData,
   confirmProjectFileQueryData,
+  getProjectFileQueryAtom,
   getUnsavedProjectFileQueryData,
 } from "./projectFilesQueryState";
+import { holdPageForUnsavedChanges } from "./unsavedChangesPageGuard";
 
 export type FilePendingListener = (relativePath: string, pending: boolean) => void;
 
@@ -54,6 +57,8 @@ export interface FileSaveSessionDeps {
     onDismissed: () => void,
   ) => () => void;
   readonly readUnsaved: (target: FileSaveTarget) => string | null;
+  /** Shows the file as it is on disk again. */
+  readonly dropDraft: (target: FileSaveTarget) => void;
   /** Follows the unsaved state of a file that saves manually, which outlives its session. */
   readonly onManualPendingChange: (target: FileSaveTarget, pending: boolean) => void;
 }
@@ -91,7 +96,8 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
     const coordinator: FileSaveCoordinator = new FileSaveCoordinator({
       debounceMs: deps.debounceMs,
       manual,
-      canPersist: () => deps.canPersist(target),
+      // A manual save was asked for, so one without write access has to fail out loud.
+      canPersist: () => manual || deps.canPersist(target),
       // The last surface's listeners outlive it: a flush that settles after
       // the session is released still has to clear the pending marker.
       onPendingChange: (pending) => {
@@ -177,11 +183,27 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       const session = sessions.get(fileSaveKey(target));
       if (session && session.leases > 0) session.coordinator.change(contents);
     },
-    /** Writes the file's draft now. Resolves once the write succeeded or its failure was reported. */
-    async save(target: FileSaveTarget): Promise<void> {
+    /**
+     * Writes the file's draft now. Resolves with whether the file has no unsaved edits left; a
+     * failed write was reported by then.
+     */
+    async save(target: FileSaveTarget): Promise<boolean> {
       // Views without an editor, such as a rendered table, hold no session for the draft they show.
       const release = acquire(target, () => {});
-      await sessions.get(fileSaveKey(target))?.coordinator.save();
+      const saved = await sessions.get(fileSaveKey(target))?.coordinator.save();
+      release();
+      return saved === true;
+    },
+    /** Drops the file's draft at once, or after the write that is using it. */
+    async discard(target: FileSaveTarget): Promise<void> {
+      const key = fileSaveKey(target);
+      const release = acquire(target, () => {});
+      const coordinator = sessions.get(key)?.coordinator;
+      while (coordinator?.isSaving) await coordinator.writeEnd();
+      coordinator?.discard();
+      deps.dropDraft(target);
+      visibleFailures.get(key)?.();
+      visibleFailures.delete(key);
       release();
     },
   };
@@ -207,8 +229,8 @@ function saveFailureReason(error: unknown): string | null {
     : thrownErrorMessage(error, m);
 }
 
-/** Keys of the host files with unsaved edits, so each tab that shows one can say so. */
-const unsavedHostFilesAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(
+/** The host files with unsaved edits by `hostFileKey`, so each tab that shows one can say so. */
+const unsavedHostFilesAtom = Atom.make<ReadonlyMap<string, FileSaveTarget>>(new Map()).pipe(
   Atom.keepAlive,
   Atom.withLabel("unsaved-host-files"),
 );
@@ -256,14 +278,19 @@ const fileSaveSessions = createFileSaveSessions({
   },
   readUnsaved: ({ environmentId, cwd, relativePath }) =>
     getUnsavedProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? null,
-  onManualPendingChange: ({ environmentId, relativePath }, pending) => {
-    const key = hostFileKey(environmentId, relativePath);
+  dropDraft: ({ environmentId, cwd, relativePath }) => {
+    clearProjectFileQueryData(environmentId, cwd, relativePath);
+    appAtomRegistry.refresh(getProjectFileQueryAtom(environmentId, cwd, relativePath));
+  },
+  onManualPendingChange: (target, pending) => {
+    const key = hostFileKey(target.environmentId, target.relativePath);
     const current = appAtomRegistry.get(unsavedHostFilesAtom);
     if (current.has(key) === pending) return;
-    const next = new Set(current);
-    if (pending) next.add(key);
+    const next = new Map(current);
+    if (pending) next.set(key, target);
     else next.delete(key);
     appAtomRegistry.set(unsavedHostFilesAtom, next);
+    if (next.size === 0 || current.size === 0) holdPageForUnsavedChanges(next.size > 0);
   },
 });
 
@@ -276,6 +303,26 @@ export function useHostFileUnsaved(target: FileSaveTarget | null): boolean {
   );
 }
 
+/** The tabs among `surfaces` that show a host file with unsaved edits, and what to save for each. */
+export function unsavedHostFileSurfaces(
+  environmentId: EnvironmentId,
+  surfaces: ReadonlyArray<RightPanelSurface>,
+): ReadonlyArray<{ readonly surfaceId: string; readonly target: FileSaveTarget }> {
+  return matchUnsavedHostFiles(appAtomRegistry.get(unsavedHostFilesAtom), environmentId, surfaces);
+}
+
+function matchUnsavedHostFiles(
+  unsaved: ReadonlyMap<string, FileSaveTarget>,
+  environmentId: EnvironmentId,
+  surfaces: ReadonlyArray<RightPanelSurface>,
+) {
+  return surfaces.flatMap((surface) => {
+    if (surface.kind !== "file" || surface.attachment !== undefined) return [];
+    const target = unsaved.get(hostFileKey(environmentId, surface.relativePath));
+    return target === undefined ? [] : [{ surfaceId: surface.id, target }];
+  });
+}
+
 /** Adds the tabs of unsaved host files, whichever thread or project the edits were made in. */
 export function usePendingFileSurfaceIds(
   environmentId: EnvironmentId,
@@ -283,12 +330,8 @@ export function usePendingFileSurfaceIds(
   projectSurfaceIds: ReadonlySet<string>,
 ): ReadonlySet<string> {
   const unsaved = useAtomValue(unsavedHostFilesAtom);
-  const hostSurfaceIds = surfaces.flatMap((surface) =>
-    surface.kind === "file" &&
-    surface.attachment === undefined &&
-    unsaved.has(hostFileKey(environmentId, surface.relativePath))
-      ? [surface.id]
-      : [],
+  const hostSurfaceIds = matchUnsavedHostFiles(unsaved, environmentId, surfaces).map(
+    ({ surfaceId }) => surfaceId,
   );
   return hostSurfaceIds.length === 0
     ? projectSurfaceIds
@@ -311,7 +354,12 @@ export function changeFileSaveSession(target: FileSaveTarget, contents: string):
   fileSaveSessions.change(target, contents);
 }
 
-/** Writes a manually saved file's draft; failures are reported and keep the draft. */
-export function saveFileSession(target: FileSaveTarget): Promise<void> {
+/** Writes a manually saved file's draft. Resolves with false if unsaved edits remain. */
+export function saveFileSession(target: FileSaveTarget): Promise<boolean> {
   return fileSaveSessions.save(target);
+}
+
+/** Drops a manually saved file's draft and reads the file from disk again. */
+export function discardFileSession(target: FileSaveTarget): Promise<void> {
+  return fileSaveSessions.discard(target);
 }

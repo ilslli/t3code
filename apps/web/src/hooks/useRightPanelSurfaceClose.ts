@@ -9,6 +9,10 @@ import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { agentControlledBrowserCloseConfirmation } from "../components/ChatView.logic";
 import { useClosedViewStore } from "../closedViewStore";
 import { closePreviewSession } from "../components/preview/closePreviewSession";
+import {
+  closeWithUnsavedHostFiles,
+  isUnsavedFileCloseAsked,
+} from "../components/files/closeUnsavedHostFiles";
 import { useThreadTerminalActions } from "../components/terminal/useThreadTerminalActions";
 import { m } from "../i18n/messages";
 import { useOwnerWindow } from "~/lib/ownerWindow";
@@ -32,7 +36,7 @@ import { useStableCallback } from "./useStableCallback";
 
 /**
  * Closing releases preview and terminal sessions, and deletes a side chat that never ran.
- * Agent-driven browsers and terminal tabs require confirmation.
+ * Agent-driven browsers, terminal tabs and unsaved host files require confirmation, in that order.
  */
 export function useRightPanelSurfaceClose(input: {
   readonly threadRef: ScopedThreadRef | null;
@@ -138,10 +142,17 @@ export function useRightPanelSurfaceClose(input: {
     }
     focusPanelTerminalAfterClose(threadRef, activeSurfaceId);
   };
+  const closeOnceFilesAreSettled = (toClose: readonly RightPanelSurface[]) => {
+    if (!threadRef) return;
+    closeWithUnsavedHostFiles(
+      { environmentId: threadRef.environmentId, surfaces: toClose, view },
+      finishClose,
+    );
+  };
   const labelFor = (terminalId: string) =>
     terminalLabelsById.get(terminalId) ?? getTerminalLabel(terminalId, m);
   const closeSurfaces = (toClose: readonly RightPanelSurface[]) => {
-    if (!threadRef) return;
+    if (!threadRef || isUnsavedFileCloseAsked(view)) return;
     closeAfterAgentBrowserConfirmation(toClose, () => {
       const labels = readEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope)
         ? toClose.flatMap((surface) =>
@@ -150,17 +161,17 @@ export function useRightPanelSurfaceClose(input: {
         : [];
       const [first, ...rest] = labels;
       if (first === undefined) {
-        finishClose(toClose);
+        closeOnceFilesAreSettled(toClose);
         return;
       }
       void confirmTerminalClose([first, ...rest], view).then((confirmed) => {
-        if (confirmed) finishClose(toClose);
+        if (confirmed) closeOnceFilesAreSettled(toClose);
       });
     });
   };
 
   const closeSurface = useStableCallback((surface: RightPanelSurface) => {
-    if (!threadRef) return;
+    if (!threadRef || isUnsavedFileCloseAsked(view)) return;
     if (surface.kind === "preview") {
       closeSurfaces([surface]);
       return;
@@ -169,7 +180,7 @@ export function useRightPanelSurfaceClose(input: {
       surface.kind !== "terminal" ||
       !readEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope)
     ) {
-      finishClose([surface]);
+      closeOnceFilesAreSettled([surface]);
       return;
     }
     const otherLabels = surface.terminalIds

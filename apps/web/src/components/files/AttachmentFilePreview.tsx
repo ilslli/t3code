@@ -582,7 +582,7 @@ export function AttachmentFilePreview(props: {
       ) : null}
       {url ? (
         <FileSurfaceAction
-          label={saving ? gt`Preparing file…` : gt`Save file`}
+          label={saving ? gt`Preparing file…` : gt`Download file`}
           disabled={saving}
           onPress={save}
         >

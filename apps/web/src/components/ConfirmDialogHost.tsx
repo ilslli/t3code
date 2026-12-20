@@ -1,4 +1,4 @@
-import { msg, T, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { useSyncExternalStore } from "react";
 
 import { confirmDialogsFor } from "../confirmDialog";
@@ -53,6 +53,7 @@ function resolveConfirmDialogCopy(message: string, resolve: MessageResolver): Co
 }
 
 export function ConfirmDialogHost() {
+  const gt = useGT();
   const m = useMessages();
   const queue = confirmDialogsFor(useOwnerWindow());
   const state = useSyncExternalStore(queue.subscribe, queue.read, queue.read);
@@ -60,8 +61,14 @@ export function ConfirmDialogHost() {
   const copy = resolveConfirmDialogCopy(state.status === "idle" ? "" : state.message, m);
   const confirmVariant = state.status === "idle" ? "default" : state.variant;
   const focusConfirm = state.status !== "idle" && state.initialFocus === "confirm";
-  const onCancel = () => queue.respond(state, false);
-  const onConfirm = () => queue.respond(state, true);
+  const unsavedChanges = state.status !== "idle" && state.kind === "unsaved-changes";
+  const onCancel = () => queue.respond(state, "cancel");
+  const onConfirm = () => queue.respond(state, "confirm");
+  const confirmLabel = unsavedChanges ? (
+    gt({ context: "verb, writes the edited file to disk" })`Save`
+  ) : (
+    <T>Confirm</T>
+  );
 
   return (
     <AlertDialog
@@ -86,13 +93,16 @@ export function ConfirmDialogHost() {
           <AlertDialogClose render={<Button variant="outline" />}>
             <T>Cancel</T>
           </AlertDialogClose>
+          {unsavedChanges ? (
+            <Button variant="destructive-outline" onClick={() => queue.respond(state, "discard")}>
+              <T>Discard changes</T>
+            </Button>
+          ) : null}
           {focusConfirm && confirmVariant === "default" ? (
-            <AlertDialogAction onClick={onConfirm}>
-              <T>Confirm</T>
-            </AlertDialogAction>
+            <AlertDialogAction onClick={onConfirm}>{confirmLabel}</AlertDialogAction>
           ) : (
             <Button variant={confirmVariant} onClick={onConfirm}>
-              <T>Confirm</T>
+              {confirmLabel}
             </Button>
           )}
         </AlertDialogFooter>

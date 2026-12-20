@@ -6809,6 +6809,7 @@
   "32fc3d65c651252d": "Confirmar ação",
   "ba27d9c3929e12cb": "Esta ação exige sua confirmação.",
   "e74139c17fab1fa1": "Confirmar",
+  "e58ace32da3bf425": "Descartar alterações",
   "4e1e3ca19a39d805": ["Novo dispositivo conectado a ", ["environmentLabel"]],
   "eafabd7f251f7a5b": [
     "Novo dispositivo conectado a ",
@@ -12268,7 +12269,7 @@
   "13d102953829974d": "Não foi possível copiar o arquivo",
   "54367c72c33f08aa": "Aguarde o arquivo terminar de carregar antes de copiar.",
   "194297f5a3784c22": "Preparando o arquivo…",
-  "875b2caa1031dd9a": "Salvar arquivo",
+  "aa21e6ecb4091169": "Baixar arquivo",
   "67f96a9db7400aa3": "Remover do rascunho",
   "f7aa6eae5fea91c5": "Fechar",
   "d4da469f450b0f5e": [
@@ -12577,6 +12578,9 @@
   "8b66f7a0e87bdd36": "Ajustar largura",
   "7a7a8dede71dc0db": "Localizar no PDF",
   "00599d4c3d46849e": "Localizar no arquivo",
+  "aa995c2b9c89aa87": "Salvar as alterações deste arquivo antes de fechá-lo?",
+  "1fdbdfd39fe6ad48": ["Salvar as alterações de ", ["count"], " arquivos antes de fechá-los?"],
+  "e8eb2d4838d360c9": "Alterações descartadas não podem ser recuperadas.",
   "c1c52ebba3cc943a": "Próxima página correspondente",
   "b2c0f3e7631946a4": "Carregando a imagem…",
   "d97b3b273277772c": "Ajustar imagem",

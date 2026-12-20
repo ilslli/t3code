@@ -6746,6 +6746,7 @@
   "32fc3d65c651252d": "Bekräfta åtgärd",
   "ba27d9c3929e12cb": "Den här åtgärden kräver din bekräftelse.",
   "e74139c17fab1fa1": "Bekräfta",
+  "e58ace32da3bf425": "Kasta ändringar",
   "4e1e3ca19a39d805": ["Ny enhet inloggad på ", ["environmentLabel"]],
   "eafabd7f251f7a5b": [
     "Ny enhet inloggad på ",
@@ -12180,7 +12181,7 @@
   "13d102953829974d": "Kunde inte kopiera filen",
   "54367c72c33f08aa": "Vänta tills filen har lästs in innan du kopierar.",
   "194297f5a3784c22": "Förbereder fil…",
-  "875b2caa1031dd9a": "Spara fil",
+  "aa21e6ecb4091169": "Ladda ner fil",
   "67f96a9db7400aa3": "Ta bort från utkastet",
   "f7aa6eae5fea91c5": "Stäng",
   "d4da469f450b0f5e": [
@@ -12489,6 +12490,9 @@
   "8b66f7a0e87bdd36": "Anpassa bredd",
   "7a7a8dede71dc0db": "Sök i PDF",
   "00599d4c3d46849e": "Sök i filen",
+  "aa995c2b9c89aa87": "Vill du spara ändringarna i filen innan du stänger den?",
+  "1fdbdfd39fe6ad48": ["Vill du spara ändringarna i ", ["count"], " filer innan du stänger dem?"],
+  "e8eb2d4838d360c9": "Kastade ändringar kan inte återställas.",
   "c1c52ebba3cc943a": "Nästa matchande sida",
   "b2c0f3e7631946a4": "Läser in bild…",
   "d97b3b273277772c": "Anpassa bild",

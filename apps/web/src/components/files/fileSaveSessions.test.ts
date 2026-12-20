@@ -24,6 +24,9 @@ function setup() {
   const onPendingChange = vi.fn();
   const dismissFailure = vi.fn();
   const reportFailure = vi.fn<FileSaveSessionDeps["reportFailure"]>(() => dismissFailure);
+  const dropDraft = vi.fn<FileSaveSessionDeps["dropDraft"]>(() => {
+    state.unsaved = null;
+  });
   const onManualPendingChange = vi.fn<FileSaveSessionDeps["onManualPendingChange"]>();
   const sessions = createFileSaveSessions({
     debounceMs: 500,
@@ -38,6 +41,7 @@ function setup() {
     confirm,
     reportFailure,
     readUnsaved: () => state.unsaved,
+    dropDraft,
     onManualPendingChange,
   });
   const writes = () => persist.mock.calls.map(([written, contents]) => [written, contents]);
@@ -49,6 +53,7 @@ function setup() {
     reportFailure,
     dismissFailure,
     onPendingChange,
+    dropDraft,
     onManualPendingChange,
     writes,
     [Symbol.dispose]: () => vi.useRealTimers(),
@@ -201,7 +206,7 @@ describe("host file save sessions", () => {
     h.state.unsaved = "half-typ";
     release();
     finishWrite();
-    await saving;
+    expect(await saving, "the edits made meanwhile are not on disk").toBe(false);
     await vi.runAllTimersAsync();
     expect(h.writes()).toEqual([[hostFile, "saved"]]);
     expect(h.onManualPendingChange).toHaveBeenLastCalledWith(hostFile, true);
@@ -213,7 +218,7 @@ describe("host file save sessions", () => {
     h.persist.mockResolvedValueOnce(failure).mockResolvedValueOnce(failure);
     h.sessions.acquire(hostFile, h.onPendingChange);
     h.sessions.change(hostFile, "edit");
-    await h.sessions.save(hostFile);
+    expect(await h.sessions.save(hostFile)).toBe(false);
     await vi.runAllTimersAsync();
     expect(h.writes()).toHaveLength(1);
     expect(h.onManualPendingChange).toHaveBeenLastCalledWith(hostFile, true);
@@ -221,13 +226,72 @@ describe("host file save sessions", () => {
     await h.sessions.save(hostFile);
     expect(h.dismissFailure).toHaveBeenCalledOnce();
     expect(h.reportFailure).toHaveBeenCalledTimes(2);
-    await h.sessions.save(hostFile);
+    expect(await h.sessions.save(hostFile)).toBe(true);
     expect(h.writes()).toEqual([
       [hostFile, "edit"],
       [hostFile, "edit"],
       [hostFile, "edit"],
     ]);
     expect(h.onManualPendingChange).toHaveBeenLastCalledWith(hostFile, false);
+  });
+
+  it("saves the newest edit after a write that was already running", async () => {
+    using h = setup();
+    const finishWrite: Array<(result: AsyncResult.AsyncResult<unknown, unknown>) => void> = [];
+    h.persist.mockImplementation(
+      () => new Promise((resolve) => finishWrite.push(resolve as (typeof finishWrite)[number])),
+    );
+    h.confirm.mockImplementation((_target, contents) => contents === h.state.unsaved);
+    const edit = (contents: string) => {
+      h.sessions.change(hostFile, contents);
+      h.state.unsaved = contents;
+    };
+    h.sessions.acquire(hostFile, h.onPendingChange);
+    edit("first");
+    const firstSave = h.sessions.save(hostFile);
+    edit("second");
+    const closingSaves = [h.sessions.save(hostFile), h.sessions.save(hostFile)];
+    expect(h.persist).toHaveBeenCalledOnce();
+    finishWrite[0]!(AsyncResult.success(undefined));
+    expect(await firstSave).toBe(false);
+    await vi.runAllTimersAsync();
+    expect(h.persist).toHaveBeenCalledTimes(2);
+    finishWrite[1]!(AsyncResult.success(undefined));
+    expect(await Promise.all(closingSaves)).toEqual([true, true]);
+    expect(h.writes()).toEqual([
+      [hostFile, "first"],
+      [hostFile, "second"],
+    ]);
+    expect(h.onManualPendingChange).toHaveBeenLastCalledWith(hostFile, false);
+  });
+
+  it("drops a draft nobody shows, and waits for a running write before dropping the rest", async () => {
+    using h = setup();
+    h.state.unsaved = "draft of a closed tab";
+    void h.sessions.discard(hostFile);
+    expect(h.dropDraft).toHaveBeenCalledOnce();
+    expect(h.onManualPendingChange).toHaveBeenLastCalledWith(hostFile, false);
+
+    let finishWrite = () => {};
+    h.persist.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishWrite = () => resolve(AsyncResult.failure(Cause.fail("disk full")));
+        }),
+    );
+    h.sessions.acquire(hostFile, h.onPendingChange);
+    h.sessions.change(hostFile, "edit");
+    h.state.unsaved = "edit";
+    void h.sessions.save(hostFile);
+    const discarding = h.sessions.discard(hostFile);
+    expect(h.dropDraft, "the running write still needs its draft").toHaveBeenCalledOnce();
+    finishWrite();
+    await discarding;
+    expect(h.dropDraft).toHaveBeenCalledTimes(2);
+    expect(h.dismissFailure).toHaveBeenCalledOnce();
+    expect(h.onManualPendingChange).toHaveBeenLastCalledWith(hostFile, false);
+    expect(await h.sessions.save(hostFile)).toBe(true);
+    expect(h.writes()).toEqual([[hostFile, "edit"]]);
   });
 
   it("gives a host file one target everywhere, and a workspace file its own", () => {
