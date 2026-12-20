@@ -940,11 +940,14 @@ function editableFileContents(
   cwd: string,
   relativePath: string,
   contents: string,
+  reloads: number,
 ): FileContents {
   return {
     name: relativePath,
     contents,
-    cacheKey: `editor:${environmentId}:${projectFileCacheKey(cwd, relativePath, contents)}`,
+    // The editor keeps its draft while the key stays the same, and a reload can bring back the very
+    // contents it started from.
+    cacheKey: `editor:${environmentId}:${reloads}:${projectFileCacheKey(cwd, relativePath, contents)}`,
   };
 }
 
@@ -1022,12 +1025,14 @@ function EditableFileSurface({
   const saveTarget = { environmentId, cwd, relativePath };
   useFileSaveSession(saveTarget, onPendingChange);
   // Retain file identity for echoed editor changes; only external changes replace the editor's draft.
+  const [reloads, setReloads] = useState(0);
   const [externalFile, setExternalFile] = useState(() =>
-    editableFileContents(environmentId, cwd, relativePath, contents),
+    editableFileContents(environmentId, cwd, relativePath, contents, reloads),
   );
   const [editedContents, setEditedContents] = useState<string | null>(null);
   if (contents !== (editedContents ?? externalFile.contents)) {
-    setExternalFile(editableFileContents(environmentId, cwd, relativePath, contents));
+    setReloads(reloads + 1);
+    setExternalFile(editableFileContents(environmentId, cwd, relativePath, contents, reloads + 1));
     setEditedContents(null);
     // A reload from disk can remove the line a comment draft sits on; the draft would stay
     // hidden yet keep line selection and the comment button off for the whole file.

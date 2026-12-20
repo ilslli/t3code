@@ -184,7 +184,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => {
     getProjectFileQueryAtom: (...file) =>
       state.hostFiles ? (hostFileRead as never) : actual.getProjectFileQueryAtom(...file),
     useProjectFileQuery: (environmentId, cwd, relativePath) => {
-      // Host file tests keep the real drafts, over a disk the test controls.
+      // With host files on, drafts are the real ones, over a disk the test controls.
       const draft = useAtomValue(actual.optimisticFileAtom(environmentId, cwd, relativePath ?? ""));
       return {
         data: (state.hostFiles ? draft?.data : null) ?? state.file,
@@ -316,10 +316,14 @@ describe("source file focus", () => {
     document.head.append(style);
     using _style = { [Symbol.dispose]: () => style.remove() };
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    // The file query has to show what was typed, as it does in the app.
+    state.hostFiles = true;
     const panel = () => (
-      <div {...workspaceAreaProps("panel", 1, "Workspace panel")}>
-        <div data-right-panel-surface-content>{filePreview("server.ts")}</div>
-      </div>
+      <AppAtomRegistryProvider>
+        <div {...workspaceAreaProps("panel", 1, "Workspace panel")}>
+          <div data-right-panel-surface-content>{filePreview("server.ts")}</div>
+        </div>
+      </AppAtomRegistryProvider>
     );
     const editorHasFocus = () => expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
 
@@ -775,60 +779,79 @@ describe("host file saves", () => {
     expect(state.writeFile.mock.calls).toEqual([[written], [written]]);
   });
 
-  it("discards an edit for the file on disk, which undo cannot bring back", async () => {
-    using _settings = setup();
-    state.hostFiles = true;
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
-    const path = "/srv/server.ts";
-    const onDisk = (contents: string) => {
-      state.file = { relativePath: path, contents, byteLength: contents.length, truncated: false };
-    };
-    const editor = () =>
-      [...document.querySelectorAll("*")]
-        .map((element) => element.shadowRoot?.querySelector<HTMLElement>("[data-content]"))
-        .find((content) => content != null);
-    const pageWouldUnload = () =>
-      window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  it.each([
+    { name: "that changed meanwhile", path: "/srv/changed.ts", reread: "const server = 2;\n" },
+    { name: "that did not change", path: "/srv/unchanged.ts", reread: "const server = 1;\n" },
+  ])(
+    "discards an edit for a file on disk $name, which undo cannot bring back",
+    async ({ path, reread }) => {
+      using _settings = setup();
+      state.hostFiles = true;
+      await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+      const onDisk = (contents: string) => {
+        state.file = {
+          relativePath: path,
+          contents,
+          byteLength: contents.length,
+          truncated: false,
+        };
+      };
+      const editor = () =>
+        [...document.querySelectorAll("*")]
+          .map((element) => element.shadowRoot?.querySelector<HTMLElement>("[data-content]"))
+          .find((content) => content != null);
+      const pageWouldUnload = () =>
+        window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
 
-    onDisk("const server = 1;\n");
-    await using screen = await render(
-      inApp(
-        <>
-          <UnsavedFilesRestartWarning />
-          {filePreview(path)}
-        </>,
-      ),
-    );
-    await vi.waitFor(() => expect(editor()?.isContentEditable).toBe(true));
-    const restartWarning = screen.getByText(/^Unsaved changes to files outside your projects/);
-    await expect.element(restartWarning).not.toBeInTheDocument();
-    expect(pageWouldUnload()).toBe(true);
-    await userEvent.click(editor()!);
-    await userEvent.keyboard("edited ");
-    await vi.waitFor(() => expect(editor()?.textContent).toContain("edited"));
-    const discard = screen.getByRole("button", { name: "Discard changes" });
-    await expect.element(discard).toBeVisible();
-    expect(pageWouldUnload(), "a reload would lose the edit").toBe(false);
-    await expect.element(restartWarning).toBeVisible();
+      onDisk("const server = 1;\n");
+      await using screen = await render(
+        inApp(
+          <>
+            <UnsavedFilesRestartWarning />
+            {filePreview(path)}
+          </>,
+        ),
+      );
+      await vi.waitFor(() => expect(editor()?.isContentEditable).toBe(true));
+      const restartWarning = screen.getByText(/^Unsaved changes to files outside your projects/);
+      await expect.element(restartWarning).not.toBeInTheDocument();
+      expect(pageWouldUnload()).toBe(true);
+      await userEvent.click(editor()!);
+      await userEvent.keyboard("edited ");
+      await vi.waitFor(() => expect(editor()?.textContent).toContain("edited"));
+      const discard = screen.getByRole("button", { name: "Discard changes" });
+      await expect.element(discard).toBeVisible();
+      expect(pageWouldUnload(), "a reload would lose the edit").toBe(false);
+      await expect.element(restartWarning).toBeVisible();
 
-    onDisk("const server = 2;\n");
-    const readsBefore = state.diskReads;
-    await userEvent.click(discard);
-    await expect.element(discard).not.toBeInTheDocument();
-    expect(state.diskReads).toBeGreaterThan(readsBefore);
-    await vi.waitFor(() => expect(editor()?.textContent).toContain("const server = 2"));
-    expect(editor()?.textContent).not.toContain("edited");
-    expect(pageWouldUnload()).toBe(true);
-    await expect.element(restartWarning).not.toBeInTheDocument();
+      onDisk(reread);
+      const readsBefore = state.diskReads;
+      await userEvent.click(discard);
+      await expect.element(discard).not.toBeInTheDocument();
+      expect(state.diskReads).toBeGreaterThan(readsBefore);
+      await vi.waitFor(() => expect(editor()?.textContent).not.toContain("edited"));
+      expect(editor()?.textContent).toContain(reread.trim());
+      expect(pageWouldUnload()).toBe(true);
+      await expect.element(restartWarning).not.toBeInTheDocument();
 
-    editor()!.focus();
-    await userEvent.keyboard(
-      isMacPlatform(navigator.platform) ? "{Meta>}z{/Meta}" : "{Control>}z{/Control}",
-    );
-    expect(editor()?.textContent).not.toContain("edited");
-    await expect.element(discard).not.toBeInTheDocument();
-    expect(state.writeFile).not.toHaveBeenCalled();
-  });
+      editor()!.focus();
+      await userEvent.keyboard(
+        isMacPlatform(navigator.platform) ? "{Meta>}z{/Meta}" : "{Control>}z{/Control}",
+      );
+      expect(editor()?.textContent).not.toContain("edited");
+      await expect.element(discard).not.toBeInTheDocument();
+      expect(state.writeFile).not.toHaveBeenCalled();
+
+      await userEvent.click(editor()!);
+      await userEvent.keyboard("again ");
+      const save = screen.getByRole("button", { name: "Save", exact: true });
+      await userEvent.click(save);
+      await expect.element(save).not.toBeInTheDocument();
+      const saved: string = state.writeFile.mock.calls[0]![0].input.contents;
+      expect(saved).toContain("again ");
+      expect(saved.replace("again ", "")).toBe(reread);
+    },
+  );
 
   it("shows a host file that leads into the workspace as the workspace's own tab", async () => {
     using _settings = setup();
