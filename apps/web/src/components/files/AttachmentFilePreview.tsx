@@ -348,7 +348,7 @@ export function AttachmentFilePreview(props: {
         const cause = Cause.squash(result.cause);
         toastManager.add({
           type: "error",
-          title: gt`Could not save file`,
+          title: gt`Could not download file`,
           description: thrownErrorMessage(cause, m) ?? gt`Please try again.`,
         });
       }
@@ -485,10 +485,10 @@ export function AttachmentFilePreview(props: {
       <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
         {extension ? (
           <T>
-            Save it to open in an app that supports <Var>{extension}</Var> files.
+            Download it to open in an app that supports <Var>{extension}</Var> files.
           </T>
         ) : (
-          <T>Save it to open in an app that supports this format.</T>
+          <T>Download it to open in an app that supports this format.</T>
         )}
       </p>
       {revealLabel ? (
@@ -637,8 +637,8 @@ export function AttachmentFilePreview(props: {
       {visibleContent?.truncated ? (
         <FileSurfaceNotice>
           {props.sizeBytes > 0
-            ? gt`Preview limited to the first 1 MB of a ${{ size: sizeFormat.format(props.sizeBytes) }} byte file. Save the file to read it in full.`
-            : gt`Preview limited to the first 1 MB. Save the file to read it in full.`}
+            ? gt`Preview limited to the first 1 MB of a ${{ size: sizeFormat.format(props.sizeBytes) }} byte file. Download the file to read it in full.`
+            : gt`Preview limited to the first 1 MB. Download the file to read it in full.`}
         </FileSurfaceNotice>
       ) : null}
       {body}

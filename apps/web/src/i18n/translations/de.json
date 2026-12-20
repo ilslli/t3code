@@ -12365,22 +12365,22 @@
   "aa21e6ecb4091169": "Datei herunterladen",
   "67f96a9db7400aa3": "Aus Entwurf entfernen",
   "f7aa6eae5fea91c5": "Schließen",
-  "d4da469f450b0f5e": [
+  "56a1c747e47156a1": [
     "Vorschau auf das erste 1 MB einer Datei mit ",
     ["size"],
-    " Byte begrenzt. Speichere die Datei, um sie vollständig zu lesen."
+    " Byte begrenzt. Lade die Datei herunter, um sie vollständig zu lesen."
   ],
-  "41b6d988e2415a3f": "Vorschau auf das erste 1 MB begrenzt. Speichere die Datei, um sie vollständig zu lesen.",
+  "616738300e2478a3": "Vorschau auf das erste 1 MB begrenzt. Lade die Datei herunter, um sie vollständig zu lesen.",
   "b6b07d6a9d9ac3d8": "Keine Vorschau für diese Datei",
-  "9511055c15c87e4c": [
-    "Speichere sie, um sie in einer App zu öffnen, die ",
+  "1cf9322b1b027779": [
+    "Lade sie herunter, um sie in einer App zu öffnen, die ",
     {
       "i": 1,
       "v": "v"
     },
     "-Dateien unterstützt."
   ],
-  "d3170aa2bb08efbd": "Speichere sie, um sie in einer App zu öffnen, die dieses Dateiformat unterstützt.",
+  "0e5f5cbe0a35bc77": "Lade sie herunter, um sie in einer App zu öffnen, die dieses Dateiformat unterstützt.",
   "1b40370b6fb3115f": ["Audio nicht verfügbar. ", ["name"], " öffnen"],
   "fd17ae88c25015b1": ["Audio nicht verfügbar. ", ["name"], " erneut versuchen"],
   "e659068c7ee0070c": [["name"], " wird geladen"],
@@ -12556,7 +12556,7 @@
   "34b2fc1931b046b5": "Die Schriftart konnte nicht decodiert werden.",
   "94745d08c731bde8": "Das Laden der Schriftart hat zu lange gedauert.",
   "07dc17c1a4e582d5": "Die Schriftart ist beschädigt oder wird nicht unterstützt.",
-  "924d45f1b5ad9588": [["error"], " Speichere sie, um sie in einer anderen App zu öffnen."],
+  "b39dd6efc5935705": [["error"], " Lade sie herunter, um sie in einer anderen App zu öffnen."],
   "e26efca047ed0020": "Schriftvorschau",
   "570fc00b92df0235": "Victor jagt zwölf Boxkämpfer quer über den großen Sylter Deich.",
   "9e19f2df0f58799f": "Speichern",
@@ -12607,7 +12607,7 @@
   "c0dcfa827c8c6fc1": "Dieses Notebook ist leer.",
   "a58519defb2dad1b": "Die Vorschau dieses Dokuments hat zu lange gedauert. Öffne es in einer anderen App.",
   "5ae735fc2dd948da": "Der Office-Betrachter konnte nicht geladen werden. Schließe die Datei und versuche es erneut.",
-  "59328be299fd24dc": [["error"], " Speichere sie oder öffne sie in einer anderen App."],
+  "30913c127eb03b49": [["error"], " Lade sie herunter oder öffne sie in einer anderen App."],
   "c08a70b56de9ea4a": ["Tabelle ", ["number"]],
   "878dcb18b94a11d9": ["Seite ", ["number"]],
   "8112bef16ed1f818": [
@@ -12650,12 +12650,12 @@
   "5cf1904d8d2547e8": "Der Office-Betrachter konnte nicht geladen werden.",
   "77aaf74150206a69": "Die Antwort des Office-Betrachters konnte nicht gelesen werden.",
   "aabd9c9f4b98dfe1": "An Breite anpassen",
-  "50ee53f6920ebe57": "Vorschau begrenzt. Speichere das Dokument oder öffne es in einer anderen App, um es vollständig zu lesen.",
+  "14edff275cb652b3": "Vorschau begrenzt. Lade das Dokument herunter oder öffne es in einer anderen App, um es vollständig zu lesen.",
   "3c2efcf4cb50041b": "Diese PDF-Seite konnte nicht gerendert werden.",
   "3a6b49a55f30b585": "Das Laden dieses PDFs hat zu lange gedauert. Versuche es erneut.",
   "fd18f75aef440ee9": "Vorschau auf 2.000 Seiten begrenzt. Speichere dieses PDF, um es vollständig zu lesen.",
   "d949cf8ebcd646f0": "PDF kann nicht geöffnet werden.",
-  "b5c379bbfd0add79": "Dieses PDF enthält zu viel Text zum Durchsuchen. Speichere es, um es in einer anderen App zu durchsuchen.",
+  "d22e66d68ca124a8": "Dieses PDF enthält zu viel Text zum Durchsuchen. Lade es herunter, um es in einer anderen App zu durchsuchen.",
   "afb2d6c9004a4265": "Dieses PDF konnte nicht durchsucht werden.",
   "b8fcd89e68478e13": [
     [

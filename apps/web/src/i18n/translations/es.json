@@ -12238,22 +12238,22 @@
   "aa21e6ecb4091169": "Descargar archivo",
   "67f96a9db7400aa3": "Quitar del borrador",
   "f7aa6eae5fea91c5": "Cerrar",
-  "d4da469f450b0f5e": [
+  "56a1c747e47156a1": [
     "Vista previa limitada al primer MB de un archivo de ",
     ["size"],
-    " bytes. Guarda el archivo para leerlo completo."
+    " bytes. Descarga el archivo para leerlo completo."
   ],
-  "41b6d988e2415a3f": "Vista previa limitada al primer MB. Guarda el archivo para leerlo completo.",
+  "616738300e2478a3": "Vista previa limitada al primer MB. Descarga el archivo para leerlo completo.",
   "b6b07d6a9d9ac3d8": "No hay vista previa para este archivo",
-  "9511055c15c87e4c": [
-    "Guárdalo para abrirlo en una app compatible con archivos ",
+  "1cf9322b1b027779": [
+    "Descárgalo para abrirlo en una app compatible con archivos ",
     {
       "i": 1,
       "v": "v"
     },
     "."
   ],
-  "d3170aa2bb08efbd": "Guárdalo para abrirlo en una app compatible con este formato de archivo.",
+  "0e5f5cbe0a35bc77": "Descárgalo para abrirlo en una app compatible con este formato de archivo.",
   "1b40370b6fb3115f": ["Audio no disponible. Abrir ", ["name"]],
   "fd17ae88c25015b1": ["Audio no disponible. Reintentar ", ["name"]],
   "e659068c7ee0070c": ["Cargando ", ["name"]],
@@ -12422,7 +12422,7 @@
   "34b2fc1931b046b5": "No se pudo decodificar la fuente.",
   "94745d08c731bde8": "La fuente tardó demasiado en cargarse.",
   "07dc17c1a4e582d5": "La fuente está dañada o no es compatible.",
-  "924d45f1b5ad9588": [["error"], " Guárdala para abrirla en otra app."],
+  "b39dd6efc5935705": [["error"], " Descárgala para abrirla en otra app."],
   "e26efca047ed0020": "Vista previa de la fuente",
   "570fc00b92df0235": "El veloz murciélago hindú comía feliz cardillo y kiwi.",
   "9e19f2df0f58799f": "Guardar",
@@ -12473,7 +12473,7 @@
   "c0dcfa827c8c6fc1": "Este notebook está vacío.",
   "a58519defb2dad1b": "La vista previa de este documento tardó demasiado. Ábrelo en otra app.",
   "5ae735fc2dd948da": "No se pudo cargar el visor de Office. Cierra el archivo y vuelve a intentarlo.",
-  "59328be299fd24dc": [["error"], " Guárdalo o ábrelo en otra app."],
+  "30913c127eb03b49": [["error"], " Descárgalo o ábrelo en otra app."],
   "c08a70b56de9ea4a": ["Hoja ", ["number"]],
   "878dcb18b94a11d9": ["Página ", ["number"]],
   "8112bef16ed1f818": [
@@ -12516,12 +12516,12 @@
   "5cf1904d8d2547e8": "No se pudo cargar el visor de Office.",
   "77aaf74150206a69": "No se pudo leer la respuesta del visor de Office.",
   "aabd9c9f4b98dfe1": "Ajustar al ancho",
-  "50ee53f6920ebe57": "Vista previa limitada. Guárdalo o ábrelo en otra app para leer el documento completo.",
+  "14edff275cb652b3": "Vista previa limitada. Descárgalo o ábrelo en otra app para leer el documento completo.",
   "3c2efcf4cb50041b": "No se pudo renderizar esta página del PDF.",
   "3a6b49a55f30b585": "Este PDF tardó demasiado en cargarse. Vuelve a intentarlo.",
   "fd18f75aef440ee9": "Vista previa limitada a 2000 páginas. Guarda este PDF para leerlo completo.",
   "d949cf8ebcd646f0": "No se puede abrir el PDF.",
-  "b5c379bbfd0add79": "Este PDF tiene demasiado texto para buscar en él. Guárdalo para buscar en otra app.",
+  "d22e66d68ca124a8": "Este PDF tiene demasiado texto para buscar en él. Descárgalo para buscar en otra app.",
   "afb2d6c9004a4265": "No se pudo buscar en este PDF.",
   "b8fcd89e68478e13": [
     [

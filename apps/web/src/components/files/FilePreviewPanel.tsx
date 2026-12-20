@@ -456,7 +456,7 @@ function WorkspacePdfSaveAction(props: {
           .catch((cause: unknown) =>
             toastManager.add({
               type: "error",
-              title: gt`Could not save file`,
+              title: gt`Could not download file`,
               description: thrownErrorMessage(cause, m) ?? gt`Please try again.`,
             }),
           )

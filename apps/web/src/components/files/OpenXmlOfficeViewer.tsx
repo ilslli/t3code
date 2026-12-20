@@ -118,7 +118,7 @@ export default function OfficeViewer(
           <T>No preview for this file</T>
         </p>
         <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
-          {gt`${{ error }} Save it or open it in another app.`}
+          {gt`${{ error }} Download it or open it in another app.`}
         </p>
       </div>
     );
@@ -146,7 +146,7 @@ export default function OfficeViewer(
       ) : null}
       {prepared.truncated ? (
         <FileSurfaceNotice>
-          <T>Preview limited. Save it or open it in another app to read the full document.</T>
+          <T>Preview limited. Download it or open it in another app to read the full document.</T>
         </FileSurfaceNotice>
       ) : null}
       <Suspense fallback={<FileSurfaceLoading />}>

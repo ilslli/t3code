@@ -12272,22 +12272,22 @@
   "aa21e6ecb4091169": "Baixar arquivo",
   "67f96a9db7400aa3": "Remover do rascunho",
   "f7aa6eae5fea91c5": "Fechar",
-  "d4da469f450b0f5e": [
+  "56a1c747e47156a1": [
     "Pré-visualização limitada ao primeiro 1 MB de um arquivo de ",
     ["size"],
-    " bytes. Salve o arquivo para lê-lo por inteiro."
+    " bytes. Baixe o arquivo para lê-lo por inteiro."
   ],
-  "41b6d988e2415a3f": "Pré-visualização limitada ao primeiro 1 MB. Salve o arquivo para lê-lo por inteiro.",
+  "616738300e2478a3": "Pré-visualização limitada ao primeiro 1 MB. Baixe o arquivo para lê-lo por inteiro.",
   "b6b07d6a9d9ac3d8": "Sem pré-visualização para este arquivo",
-  "9511055c15c87e4c": [
-    "Salve-o para abrir em um app compatível com arquivos ",
+  "1cf9322b1b027779": [
+    "Baixe-o para abrir em um app compatível com arquivos ",
     {
       "i": 1,
       "v": "v"
     },
     "."
   ],
-  "d3170aa2bb08efbd": "Salve-o para abrir em um app compatível com este formato.",
+  "0e5f5cbe0a35bc77": "Baixe-o para abrir em um app compatível com este formato.",
   "1b40370b6fb3115f": ["Áudio indisponível. Abrir ", ["name"]],
   "fd17ae88c25015b1": ["Áudio indisponível. Tentar ", ["name"], " novamente"],
   "e659068c7ee0070c": ["Carregando ", ["name"]],
@@ -12464,7 +12464,7 @@
   "34b2fc1931b046b5": "Não foi possível decodificar a fonte.",
   "94745d08c731bde8": "A fonte demorou demais para carregar.",
   "07dc17c1a4e582d5": "A fonte está danificada ou não é compatível.",
-  "924d45f1b5ad9588": [["error"], " Salve-a para abrir em outro app."],
+  "b39dd6efc5935705": [["error"], " Baixe-a para abrir em outro app."],
   "e26efca047ed0020": "Pré-visualização da fonte",
   "570fc00b92df0235": "Um pequeno jabuti xereta viu dez cegonhas felizes.",
   "9e19f2df0f58799f": "Salvar",
@@ -12515,7 +12515,7 @@
   "c0dcfa827c8c6fc1": "Este notebook está vazio.",
   "a58519defb2dad1b": "A pré-visualização deste documento demorou demais. Abra-o em outro app.",
   "5ae735fc2dd948da": "Não foi possível carregar o visualizador do Office. Feche o arquivo e tente novamente.",
-  "59328be299fd24dc": [["error"], " Salve-o ou abra-o em outro app."],
+  "30913c127eb03b49": [["error"], " Baixe-o ou abra-o em outro app."],
   "c08a70b56de9ea4a": ["Planilha ", ["number"]],
   "878dcb18b94a11d9": ["Página ", ["number"]],
   "8112bef16ed1f818": [
@@ -12558,12 +12558,12 @@
   "5cf1904d8d2547e8": "Não foi possível carregar o visualizador do Office.",
   "77aaf74150206a69": "Não foi possível ler a resposta do visualizador do Office.",
   "aabd9c9f4b98dfe1": "Ajustar à largura",
-  "50ee53f6920ebe57": "Pré-visualização limitada. Salve-o ou abra-o em outro app para ler o documento completo.",
+  "14edff275cb652b3": "Pré-visualização limitada. Baixe-o ou abra-o em outro app para ler o documento completo.",
   "3c2efcf4cb50041b": "Não foi possível renderizar esta página do PDF.",
   "3a6b49a55f30b585": "Este PDF demorou demais para carregar. Tente novamente.",
   "fd18f75aef440ee9": "Pré-visualização limitada a 2.000 páginas. Salve este PDF para lê-lo por inteiro.",
   "d949cf8ebcd646f0": "Não foi possível abrir o PDF.",
-  "b5c379bbfd0add79": "Este PDF tem texto demais para pesquisar. Salve-o para pesquisar em outro app.",
+  "d22e66d68ca124a8": "Este PDF tem texto demais para pesquisar. Baixe-o para pesquisar em outro app.",
   "afb2d6c9004a4265": "Não foi possível pesquisar neste PDF.",
   "b8fcd89e68478e13": [
     [

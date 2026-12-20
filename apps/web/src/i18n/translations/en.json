@@ -12045,22 +12045,22 @@
   "aa21e6ecb4091169": "Download file",
   "67f96a9db7400aa3": "Remove from draft",
   "f7aa6eae5fea91c5": "Close",
-  "d4da469f450b0f5e": [
+  "56a1c747e47156a1": [
     "Preview limited to the first 1 MB of a ",
     ["size"],
-    " byte file. Save the file to read it in full."
+    " byte file. Download the file to read it in full."
   ],
-  "41b6d988e2415a3f": "Preview limited to the first 1 MB. Save the file to read it in full.",
+  "616738300e2478a3": "Preview limited to the first 1 MB. Download the file to read it in full.",
   "b6b07d6a9d9ac3d8": "No preview for this file",
-  "9511055c15c87e4c": [
-    "Save it to open in an app that supports ",
+  "1cf9322b1b027779": [
+    "Download it to open in an app that supports ",
     {
       "i": 1,
       "v": "v"
     },
     " files."
   ],
-  "d3170aa2bb08efbd": "Save it to open in an app that supports this format.",
+  "0e5f5cbe0a35bc77": "Download it to open in an app that supports this format.",
   "1b40370b6fb3115f": ["Audio unavailable. Open ", ["name"]],
   "fd17ae88c25015b1": ["Audio unavailable. Retry ", ["name"]],
   "e659068c7ee0070c": ["Loading ", ["name"]],
@@ -12229,7 +12229,7 @@
   "34b2fc1931b046b5": "The font could not be decoded.",
   "94745d08c731bde8": "The font took too long to load.",
   "07dc17c1a4e582d5": "The font is damaged or unsupported.",
-  "924d45f1b5ad9588": [["error"], " Save it to open in another app."],
+  "b39dd6efc5935705": [["error"], " Download it to open in another app."],
   "e26efca047ed0020": "Font preview",
   "570fc00b92df0235": "The quick brown fox jumps over the lazy dog.",
   "9e19f2df0f58799f": "Save",
@@ -12280,7 +12280,7 @@
   "c0dcfa827c8c6fc1": "This notebook is empty.",
   "a58519defb2dad1b": "This document took too long to preview. Open it in another app.",
   "5ae735fc2dd948da": "Could not load the Office viewer. Close the file and try again.",
-  "59328be299fd24dc": [["error"], " Save it or open it in another app."],
+  "30913c127eb03b49": [["error"], " Download it or open it in another app."],
   "c08a70b56de9ea4a": ["Sheet ", ["number"]],
   "878dcb18b94a11d9": ["Page ", ["number"]],
   "8112bef16ed1f818": [
@@ -12323,12 +12323,12 @@
   "5cf1904d8d2547e8": "Could not load the Office viewer.",
   "77aaf74150206a69": "Could not read the Office viewer response.",
   "aabd9c9f4b98dfe1": "Fit to width",
-  "50ee53f6920ebe57": "Preview limited. Save it or open it in another app to read the full document.",
+  "14edff275cb652b3": "Preview limited. Download it or open it in another app to read the full document.",
   "3c2efcf4cb50041b": "This PDF page could not render.",
   "3a6b49a55f30b585": "This PDF took too long to load. Try again.",
   "fd18f75aef440ee9": "Preview limited to 2,000 pages. Save this PDF to read it in full.",
   "d949cf8ebcd646f0": "Unable to open PDF.",
-  "b5c379bbfd0add79": "This PDF has too much text to search. Save it to search in another app.",
+  "d22e66d68ca124a8": "This PDF has too much text to search. Download it to search in another app.",
   "afb2d6c9004a4265": "Could not search this PDF.",
   "b8fcd89e68478e13": [
     [

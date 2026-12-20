@@ -12318,22 +12318,22 @@
   "aa21e6ecb4091169": "Télécharger le fichier",
   "67f96a9db7400aa3": "Retirer du brouillon",
   "f7aa6eae5fea91c5": "Fermer",
-  "d4da469f450b0f5e": [
+  "56a1c747e47156a1": [
     "Aperçu limité au premier Mo d’un fichier de ",
     ["size"],
-    " octets. Enregistrez le fichier pour le lire en entier."
+    " octets. Téléchargez le fichier pour le lire en entier."
   ],
-  "41b6d988e2415a3f": "Aperçu limité au premier Mo. Enregistrez le fichier pour le lire en entier.",
+  "616738300e2478a3": "Aperçu limité au premier Mo. Téléchargez le fichier pour le lire en entier.",
   "b6b07d6a9d9ac3d8": "Aucun aperçu pour ce fichier",
-  "9511055c15c87e4c": [
-    "Enregistrez-le pour l’ouvrir dans une app qui prend en charge les fichiers ",
+  "1cf9322b1b027779": [
+    "Téléchargez-le pour l’ouvrir dans une app qui prend en charge les fichiers ",
     {
       "i": 1,
       "v": "v"
     },
     "."
   ],
-  "d3170aa2bb08efbd": "Enregistrez-le pour l’ouvrir dans une app qui prend en charge ce format de fichier.",
+  "0e5f5cbe0a35bc77": "Téléchargez-le pour l’ouvrir dans une app qui prend en charge ce format de fichier.",
   "1b40370b6fb3115f": ["Audio indisponible. Ouvrir ", ["name"]],
   "fd17ae88c25015b1": ["Audio indisponible. Réessayer ", ["name"]],
   "e659068c7ee0070c": ["Chargement de ", ["name"]],
@@ -12502,7 +12502,7 @@
   "34b2fc1931b046b5": "Impossible de décoder la police.",
   "94745d08c731bde8": "Le chargement de la police a pris trop de temps.",
   "07dc17c1a4e582d5": "La police est endommagée ou non prise en charge.",
-  "924d45f1b5ad9588": [["error"], " Enregistrez-la pour l’ouvrir dans une autre app."],
+  "b39dd6efc5935705": [["error"], " Téléchargez-la pour l’ouvrir dans une autre app."],
   "e26efca047ed0020": "Aperçu de la police",
   "570fc00b92df0235": "Portez ce vieux whisky au juge blond qui fume.",
   "9e19f2df0f58799f": "Enregistrer",
@@ -12553,7 +12553,7 @@
   "c0dcfa827c8c6fc1": "Ce notebook est vide.",
   "a58519defb2dad1b": "L’aperçu de ce document a pris trop de temps. Ouvrez-le dans une autre app.",
   "5ae735fc2dd948da": "Impossible de charger la visionneuse Office. Fermez le fichier et réessayez.",
-  "59328be299fd24dc": [["error"], " Enregistrez-le ou ouvrez-le dans une autre app."],
+  "30913c127eb03b49": [["error"], " Téléchargez-le ou ouvrez-le dans une autre app."],
   "c08a70b56de9ea4a": ["Feuille ", ["number"]],
   "878dcb18b94a11d9": ["Page ", ["number"]],
   "8112bef16ed1f818": [
@@ -12596,12 +12596,12 @@
   "5cf1904d8d2547e8": "Impossible de charger la visionneuse Office.",
   "77aaf74150206a69": "Impossible de lire la réponse de la visionneuse Office.",
   "aabd9c9f4b98dfe1": "Ajuster à la largeur",
-  "50ee53f6920ebe57": "Aperçu limité. Enregistrez-le ou ouvrez-le dans une autre app pour lire le document complet.",
+  "14edff275cb652b3": "Aperçu limité. Téléchargez-le ou ouvrez-le dans une autre app pour lire le document complet.",
   "3c2efcf4cb50041b": "Impossible d’afficher cette page du PDF.",
   "3a6b49a55f30b585": "Le chargement de ce PDF a pris trop de temps. Réessayez.",
   "fd18f75aef440ee9": "Aperçu limité à 2 000 pages. Enregistrez ce PDF pour le lire en entier.",
   "d949cf8ebcd646f0": "Impossible d’ouvrir le PDF.",
-  "b5c379bbfd0add79": "Ce PDF contient trop de texte pour la recherche. Enregistrez-le pour y faire une recherche dans une autre app.",
+  "d22e66d68ca124a8": "Ce PDF contient trop de texte pour la recherche. Téléchargez-le pour y faire une recherche dans une autre app.",
   "afb2d6c9004a4265": "Impossible de rechercher dans ce PDF.",
   "b8fcd89e68478e13": [
     [
