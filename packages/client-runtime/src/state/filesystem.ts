@@ -277,6 +277,13 @@ export function createFilesystemEnvironmentAtoms<R, E>(
       idleTtlMs: BROWSE_IDLE_TTL_MS,
       staleTimeMs: 0,
     }),
+    /** The top of the host's file system. A Windows host starts PowerShell to list its drives, and
+     * every file opened from its tree reads this again, so a listing serves for a while. */
+    listRoots: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:filesystem:list-roots",
+      tag: WS_METHODS.filesystemListRoots,
+      staleTimeMs: 60_000,
+    }),
     /** Repositories under a folder and in its `.code-workspace` file, read from disk each time. */
     scanFolders: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:workspace:scan-folders",

@@ -14,7 +14,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { T, useGT, useMessages } from "gt-react";
 import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
-import { type Ref, useEffect, useEffectEvent, useRef, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupInput } from "~/components/ui/input-group";
@@ -66,6 +66,8 @@ interface FileBrowserPanelProps {
   /** Host-folder entries use absolute paths. Avoid full traversal: disable expand-all and search only
    * loaded folders. */
   hostFolder?: boolean;
+  /** Stands before the toolbar's own controls, such as the way back to a host's drives. */
+  toolbarStart?: ReactNode;
   onRefreshSelectedFile?: () => void;
   workspaceMutationId: string | null;
   answersPanelFind?: boolean;
@@ -183,6 +185,7 @@ export default function FileBrowserPanel({
   onRefreshSelectedFile,
   workspaceMutationId,
   hostFolder = false,
+  toolbarStart,
   answersPanelFind = false,
 }: FileBrowserPanelProps) {
   const panelPath = (relativePath: string) =>
@@ -199,10 +202,16 @@ export default function FileBrowserPanel({
     refresh,
     revalidate,
     ready,
-    error,
+    error: directoryError,
+    unreadablePath,
     isPending,
     loadingDirectories,
   } = useDirectoryEntries(environmentId, cwd);
+  // The server names the listing's root, which for a whole host says nothing about the folder.
+  const error =
+    hostFolder && unreadablePath !== null
+      ? gt`Could not read ${{ path: panelPath(unreadablePath) }}. The server may not have permission to open it.`
+      : directoryError;
   const [query, setQuery] = useState("");
   const rebuildingTreeRef = useRef(false);
   const [expandAll, setExpandAll] = useState(false);
@@ -675,6 +684,7 @@ export default function FileBrowserPanel({
         className="flex h-10 min-h-10 shrink-0 items-center gap-1 border-b border-border/60 bg-background px-2 in-data-[preview-panel-mode=inline]:mb-1 in-data-[preview-panel-mode=inline]:h-9 in-data-[preview-panel-mode=inline]:min-h-9 in-data-[preview-panel-mode=inline]:border-b-transparent"
         data-surface-subheader
       >
+        {toolbarStart}
         <RefreshFilesButton isPending={isPending} onRefresh={handleRefresh} />
         <FileSearchField
           ref={searchInputRef}
@@ -713,6 +723,11 @@ export default function FileBrowserPanel({
         >
           {gt`${{ error: error ?? pathSearch.error }} Click to retry.`}
         </button>
+      ) : null}
+      {hostFolder && query.trim() ? (
+        <div className="px-3 py-1 text-xs text-muted-foreground">
+          <T>Only folders you have opened are searched.</T>
+        </div>
       ) : null}
       {query.trim() && pathSearch.truncated && !pathSearch.isPending ? (
         <div className="px-3 py-1 text-xs text-muted-foreground">

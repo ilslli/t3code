@@ -17,6 +17,7 @@ import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopLifecycle from "./DesktopLifecycle.ts";
 import * as DesktopShutdown from "./DesktopShutdown.ts";
 import * as DesktopState from "./DesktopState.ts";
+import * as DesktopUnsavedChanges from "./DesktopUnsavedChanges.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 
 function layerElectronApp(
@@ -112,6 +113,14 @@ function layerDesktopWindow(
   });
 }
 
+function layerUnsavedChanges(confirmQuit: Effect.Effect<boolean> = Effect.succeed(true)) {
+  return Layer.succeed(DesktopUnsavedChanges.DesktopUnsavedChanges, {
+    report: () => Effect.void,
+    confirmQuit,
+    guardUnload: () => Effect.void,
+  });
+}
+
 describe("DesktopLifecycle", () => {
   it.effect.each(["darwin"] satisfies ReadonlyArray<NodeJS.Platform>)(
     "lets the updater's quit event proceed on %s",
@@ -127,6 +136,7 @@ describe("DesktopLifecycle", () => {
       const layer = DesktopLifecycle.layer.pipe(
         Layer.provideMerge(layerElectronApp(appListeners)),
         Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerUnsavedChanges()),
         Layer.provideMerge(
           layerElectronWindow(
             Effect.sync(() => {
@@ -205,6 +215,7 @@ describe("DesktopLifecycle", () => {
       const layer = DesktopLifecycle.layer.pipe(
         Layer.provideMerge(layerElectronApp(appListeners, quit)),
         Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerUnsavedChanges()),
         Layer.provideMerge(layerElectronWindow(destroyAll)),
         Layer.provideMerge(layerDesktopWindow({ flushMainWindowBounds })),
         Layer.provideMerge(layerEnvironment),
@@ -249,6 +260,7 @@ describe("DesktopLifecycle", () => {
           ),
         ),
         Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerUnsavedChanges()),
         Layer.provideMerge(layerElectronWindow()),
         Layer.provideMerge(layerDesktopWindow()),
         Layer.provideMerge(layerEnvironment),
@@ -291,6 +303,7 @@ describe("DesktopLifecycle", () => {
       const layer = DesktopLifecycle.layer.pipe(
         Layer.provideMerge(layerElectronApp(appListeners, Effect.void, exit)),
         Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerUnsavedChanges()),
         Layer.provideMerge(layerElectronWindow()),
         Layer.provideMerge(layerDesktopWindow()),
         Layer.provideMerge(layerEnvironment),
@@ -325,6 +338,93 @@ describe("DesktopLifecycle", () => {
 
           assert.deepEqual(exitCodes, [0]);
           assert.equal(prevented, 4);
+        }),
+      ).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("keeps running when the user stays with unsaved edits, and asks again next time", () =>
+    Effect.gen(function* () {
+      const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
+      const answers = [yield* Deferred.make<boolean>(), yield* Deferred.make<boolean>()] as const;
+      const destroyed = yield* Deferred.make<void>();
+      let asked = 0;
+      const confirmQuit = Effect.suspend(() => Deferred.await(answers[asked++ === 0 ? 0 : 1]));
+      const layer = DesktopLifecycle.layer.pipe(
+        Layer.provideMerge(layerElectronApp(appListeners)),
+        Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerUnsavedChanges(confirmQuit)),
+        Layer.provideMerge(
+          layerElectronWindow(Deferred.succeed(destroyed, undefined).pipe(Effect.asVoid)),
+        ),
+        Layer.provideMerge(layerDesktopWindow()),
+        Layer.provideMerge(
+          Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+            platform: "win32",
+            isDevelopment: false,
+          } as DesktopEnvironment.DesktopEnvironment["Service"]),
+        ),
+        Layer.provideMerge(DesktopShutdown.layer),
+        Layer.provideMerge(DesktopState.layer),
+      );
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* (yield* DesktopLifecycle.DesktopLifecycle).register;
+          const { quitting } = yield* DesktopState.DesktopState;
+          const pressQuit = () =>
+            appListeners.get("before-quit")?.({ preventDefault: () => {} } as Electron.Event);
+
+          pressQuit();
+          pressQuit();
+          assert.equal(asked, 1, "a second quit must not stack a second question");
+          yield* Deferred.succeed(answers[0], false);
+          yield* Effect.yieldNow;
+          assert.isFalse(yield* Ref.get(quitting));
+          assert.isFalse(yield* Deferred.isDone(destroyed));
+
+          pressQuit();
+          yield* Deferred.succeed(answers[1], true);
+          yield* Deferred.await(destroyed);
+          assert.isTrue(yield* Ref.get(quitting));
+        }),
+      ).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("lets the updater quit while the unsaved edits question is still open", () =>
+    Effect.gen(function* () {
+      const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
+      const answer = yield* Deferred.make<boolean>();
+      const layer = DesktopLifecycle.layer.pipe(
+        Layer.provideMerge(layerElectronApp(appListeners)),
+        Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerUnsavedChanges(Deferred.await(answer))),
+        Layer.provideMerge(layerElectronWindow()),
+        Layer.provideMerge(layerDesktopWindow()),
+        Layer.provideMerge(
+          Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+            platform: "win32",
+            isDevelopment: false,
+          } as DesktopEnvironment.DesktopEnvironment["Service"]),
+        ),
+        Layer.provideMerge(DesktopShutdown.layer),
+        Layer.provideMerge(DesktopState.layer),
+      );
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* (yield* DesktopLifecycle.DesktopLifecycle).register;
+          let prevented = 0;
+          const event = { preventDefault: () => void (prevented += 1) } as Electron.Event;
+          appListeners.get("before-quit")?.(event);
+          assert.equal(prevented, 1);
+
+          appListeners.get("before-quit-for-update")?.();
+          yield* Deferred.succeed(answer, false);
+          yield* Effect.yieldNow;
+          appListeners.get("before-quit")?.(event);
+          assert.equal(prevented, 1, "staying must not take the quit back from the updater");
         }),
       ).pipe(Effect.provide(layer));
     }),

@@ -5,6 +5,8 @@ import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
+export const RENDER_MARKDOWN_STORAGE_KEY = "t3code.renderMarkdown";
+
 export function resolveFilePreviewPath(path: string | null, cwd: string): string | null {
   if (path === null) return null;
   return path === "." || workspaceRelativeFilePath(path, cwd) === "." ? null : path;
@@ -41,8 +43,13 @@ export function shouldShowFileExplorer(input: {
   readonly relativePath: string | null;
   readonly explorerOpen: boolean;
   readonly attachmentOpen: boolean;
+  /** The host's tree stands beside a file opened from it. */
+  readonly hostTree: boolean;
 }): boolean {
-  if (input.attachmentOpen || (input.relativePath && isHostPath(input.relativePath))) {
+  if (
+    input.attachmentOpen ||
+    (!input.hostTree && input.relativePath && isHostPath(input.relativePath))
+  ) {
     return false;
   }
   return input.explorerOpen || input.relativePath === null;

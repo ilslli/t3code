@@ -21,6 +21,7 @@ import type { ShortcutMatchContext } from "../../keybindings";
 import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import {
+  type FileOrigin,
   type FileTabMode,
   type RightPanelSurface,
   useRightPanelStore,
@@ -47,6 +48,7 @@ const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
+const HostFilesPanel = lazy(() => import("../files/HostFilesPanel"));
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
 const IssueDetailPanel = lazy(() => trackRequiredChunkLoad(loadIssueDetailPanel));
 const ThreadPullRequestsPanel = lazy(() => trackRequiredChunkLoad(loadThreadPullRequestsPanel));
@@ -73,7 +75,11 @@ interface RightPanelFileProps {
   readonly workspaceRoot: string | undefined;
   readonly availableEditors: ReadonlyArray<EditorId>;
   readonly pendingSurfaceIds: ReadonlySet<string>;
-  readonly onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
+  readonly onOpenFile: (
+    relativePath: string,
+    tabMode?: FileTabMode,
+    openedFrom?: FileOrigin,
+  ) => void;
   readonly onPendingChange: (relativePath: string, pending: boolean) => void;
 }
 
@@ -310,6 +316,21 @@ export function RightPanelSurfaceContent(props: {
           />
         </Suspense>
       );
+    case "host-files":
+      return (
+        <Suspense fallback={null}>
+          <HostFilesPanel
+            key={props.environmentId}
+            environmentId={props.environmentId}
+            workspaceMutationId={props.workspaceMutationId}
+            rootPath={surface.rootPath}
+            onOpenRoot={(rootPath) =>
+              useRightPanelStore.getState().openHostRoot(threadRef, rootPath)
+            }
+            onOpenFile={props.files.onOpenFile}
+          />
+        </Suspense>
+      );
     case "files":
     case "file": {
       const files = props.files;
@@ -342,6 +363,7 @@ export function RightPanelSurfaceContent(props: {
                 .navigateFolder(threadRef, surface.id, relativePath, folderTrail, keepSource)
             }
             folderTrail={surface.folderTrail}
+            openedFrom={surface.kind === "file" ? surface.openedFrom : undefined}
             onPendingChange={files.onPendingChange}
             selectedFilePending={surface.kind === "file" && files.pendingSurfaceIds.has(surface.id)}
             workspaceMutationId={props.workspaceMutationId}

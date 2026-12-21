@@ -1,12 +1,14 @@
 import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
 import {
   EnvironmentId,
+  FilesystemWriteFileError,
   ThreadId,
   ProjectReadFileError,
   type ProjectReadFileResult,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { StrictMode, type ReactNode } from "react";
+import { cloneElement, StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
@@ -29,6 +31,8 @@ const state = vi.hoisted(() => ({
   browserAssetMints: 0,
   openedBrowserUrls: [] as string[],
   diffWorkersReady: true,
+  hostFiles: false,
+  diskReads: 0,
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
@@ -53,9 +57,15 @@ vi.mock(import("~/state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
   const noConfig = Atom.make(null);
+  const hostFilesConfig = Atom.make({
+    environment: { platform: { os: "linux" }, capabilities: { hostFiles: true } },
+  });
   return {
     ...actual,
-    serverEnvironment: { ...actual.serverEnvironment, configValueAtom: (() => noConfig) as never },
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      configValueAtom: (() => (state.hostFiles ? hostFilesConfig : noConfig)) as never,
+    },
   };
 });
 vi.mock(import("~/remoteOpen"), async (original) => ({
@@ -161,32 +171,50 @@ vi.mock(import("../DiffWorkerPoolProvider"), () => ({
     <>{state.diffWorkersReady ? children : null}</>
   ),
 }));
-vi.mock(import("./projectFilesQueryState"), async (original) => ({
-  ...(await original()),
-  useProjectFileQuery: () => ({
-    data: state.file,
-    error: null,
-    isPending: false,
-    readError: state.readError,
-    isNotFile: false,
-    isFile: true,
-    refresh: state.fileRefresh,
-  }),
-  getOptimisticProjectFileQueryData: () => state.optimistic,
-  getUnsavedProjectFileQueryData: () => null,
-  setProjectFileQueryData: (
-    _environmentId: EnvironmentId,
-    _cwd: string,
-    relativePath: string,
-    contents: string,
-  ) => {
-    state.optimistic = { relativePath, contents, truncated: false, byteLength: contents.length };
-  },
-  confirmProjectFileQueryData: () => true,
-}));
+vi.mock(import("./projectFilesQueryState"), async (original) => {
+  const actual = await original();
+  const { useAtomValue } = await import("@effect/atom-react");
+  const { Atom } = await import("effect/reactivity");
+  const hostFileRead = Atom.make(() => {
+    state.diskReads += 1;
+    return AsyncResult.initial<ProjectReadFileResult, never>(false);
+  });
+  return {
+    ...actual,
+    getProjectFileQueryAtom: (...file) =>
+      state.hostFiles ? (hostFileRead as never) : actual.getProjectFileQueryAtom(...file),
+    useProjectFileQuery: (environmentId, cwd, relativePath) => {
+      // With host files on, drafts are the real ones, over a disk the test controls.
+      const draft = useAtomValue(actual.optimisticFileAtom(environmentId, cwd, relativePath ?? ""));
+      return {
+        data: (state.hostFiles ? draft?.data : null) ?? state.file,
+        error: null,
+        isPending: false,
+        readError: state.readError,
+        isNotFile: false,
+        isFile: true,
+        refresh: state.fileRefresh,
+      };
+    },
+    getOptimisticProjectFileQueryData: (...file) =>
+      state.hostFiles ? actual.getOptimisticProjectFileQueryData(...file) : state.optimistic,
+    getUnsavedProjectFileQueryData: (...file) =>
+      state.hostFiles ? actual.getUnsavedProjectFileQueryData(...file) : null,
+    setProjectFileQueryData: (...edit) => {
+      if (state.hostFiles) return actual.setProjectFileQueryData(...edit);
+      const [, , relativePath, contents] = edit;
+      state.optimistic = { relativePath, contents, truncated: false, byteLength: contents.length };
+    },
+    confirmProjectFileQueryData: () => true,
+  };
+});
 
 import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
+import { toastManager } from "~/components/ui/toast";
 import { useComposerDraftStore } from "~/composerDraftStore";
+import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
+import { UnsavedFilesRestartWarning } from "../settings/UnsavedFilesRestartWarning";
 import FilePreviewPanel from "./FilePreviewPanel";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
@@ -205,6 +233,7 @@ function setup() {
   state.assetResources = [];
   state.openedBrowserUrls = [];
   state.diffWorkersReady = true;
+  state.hostFiles = false;
   let mints = 0;
   state.mintUrl.mockReset().mockImplementation(async () => `/assets/report.docx?mint=${++mints}`);
   state.writeFile.mockReset().mockResolvedValue(AsyncResult.success(undefined));
@@ -287,10 +316,14 @@ describe("source file focus", () => {
     document.head.append(style);
     using _style = { [Symbol.dispose]: () => style.remove() };
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    // The file query has to show what was typed, as it does in the app.
+    state.hostFiles = true;
     const panel = () => (
-      <div {...workspaceAreaProps("panel", 1, "Workspace panel")}>
-        <div data-right-panel-surface-content>{filePreview("server.ts")}</div>
-      </div>
+      <AppAtomRegistryProvider>
+        <div {...workspaceAreaProps("panel", 1, "Workspace panel")}>
+          <div data-right-panel-surface-content>{filePreview("server.ts")}</div>
+        </div>
+      </AppAtomRegistryProvider>
     );
     const editorHasFocus = () => expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
 
@@ -701,6 +734,215 @@ describe("rendered Markdown task saves", () => {
         contents: "- [x] Keep the rest of this file\n",
       },
     });
+  });
+});
+
+describe("host file saves", () => {
+  // Save sessions report unsaved host files through the app's own registry.
+  const inApp = (ui: ReactNode) => <AppAtomRegistryProvider>{ui}</AppAtomRegistryProvider>;
+
+  it("writes an edit only when Save is pressed, and keeps it after a failure", async () => {
+    using _settings = setup();
+    state.hostFiles = true;
+    const path = "/srv/notes/tasks.md";
+    await using screen = await render(inApp(markdownPreview(false, undefined, path)));
+    expect(screen.getByRole("button", { name: "Save", exact: true }).query()).toBeNull();
+
+    await userEvent.click(screen.getByRole("checkbox"));
+    await screen.rerender(inApp(filePreview("other.md")));
+    await screen.rerender(inApp(filePreview(path)));
+    const save = screen.getByRole("button", { name: "Save", exact: true });
+    await expect.element(save).toBeVisible();
+    expect(state.writeFile).not.toHaveBeenCalled();
+
+    state.writeFile.mockResolvedValueOnce(
+      AsyncResult.failure(
+        Cause.fail(new FilesystemWriteFileError({ path, failure: "permission_denied" })),
+      ),
+    );
+    using addToast = vi.spyOn(toastManager, "add");
+    await userEvent.click(save);
+    await vi.waitFor(() =>
+      expect(addToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          description: "T3 Code does not have permission to change this file.",
+        }),
+      ),
+    );
+
+    await userEvent.click(save);
+    await expect.element(save).not.toBeInTheDocument();
+    const written = {
+      environmentId,
+      input: { path, contents: "- [x] Keep the rest of this file\n" },
+    };
+    expect(state.writeFile.mock.calls).toEqual([[written], [written]]);
+  });
+
+  it.each([
+    { name: "that changed meanwhile", path: "/srv/changed.ts", reread: "const server = 2;\n" },
+    { name: "that did not change", path: "/srv/unchanged.ts", reread: "const server = 1;\n" },
+  ])(
+    "discards an edit for a file on disk $name, which undo cannot bring back",
+    async ({ path, reread }) => {
+      using _settings = setup();
+      state.hostFiles = true;
+      await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+      const onDisk = (contents: string) => {
+        state.file = {
+          relativePath: path,
+          contents,
+          byteLength: contents.length,
+          truncated: false,
+        };
+      };
+      const editor = () =>
+        [...document.querySelectorAll("*")]
+          .map((element) => element.shadowRoot?.querySelector<HTMLElement>("[data-content]"))
+          .find((content) => content != null);
+      const pageWouldUnload = () =>
+        window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+
+      onDisk("const server = 1;\n");
+      await using screen = await render(
+        inApp(
+          <>
+            <UnsavedFilesRestartWarning />
+            {filePreview(path)}
+          </>,
+        ),
+      );
+      await vi.waitFor(() => expect(editor()?.isContentEditable).toBe(true));
+      const restartWarning = screen.getByText(/^Unsaved changes to files outside your projects/);
+      await expect.element(restartWarning).not.toBeInTheDocument();
+      expect(pageWouldUnload()).toBe(true);
+      await userEvent.click(editor()!);
+      await userEvent.keyboard("edited ");
+      await vi.waitFor(() => expect(editor()?.textContent).toContain("edited"));
+      const discard = screen.getByRole("button", { name: "Discard changes" });
+      await expect.element(discard).toBeVisible();
+      expect(pageWouldUnload(), "a reload would lose the edit").toBe(false);
+      await expect.element(restartWarning).toBeVisible();
+
+      onDisk(reread);
+      const readsBefore = state.diskReads;
+      await userEvent.click(discard);
+      await expect.element(discard).not.toBeInTheDocument();
+      expect(state.diskReads).toBeGreaterThan(readsBefore);
+      await vi.waitFor(() => expect(editor()?.textContent).not.toContain("edited"));
+      expect(editor()?.textContent).toContain(reread.trim());
+      expect(pageWouldUnload()).toBe(true);
+      await expect.element(restartWarning).not.toBeInTheDocument();
+
+      editor()!.focus();
+      await userEvent.keyboard(
+        isMacPlatform(navigator.platform) ? "{Meta>}z{/Meta}" : "{Control>}z{/Control}",
+      );
+      expect(editor()?.textContent).not.toContain("edited");
+      await expect.element(discard).not.toBeInTheDocument();
+      expect(state.writeFile).not.toHaveBeenCalled();
+
+      await userEvent.click(editor()!);
+      await userEvent.keyboard("again ");
+      const save = screen.getByRole("button", { name: "Save", exact: true });
+      await userEvent.click(save);
+      await expect.element(save).not.toBeInTheDocument();
+      const saved: string = state.writeFile.mock.calls[0]![0].input.contents;
+      expect(saved).toContain("again ");
+      expect(saved.replace("again ", "")).toBe(reread);
+    },
+  );
+
+  it("shows a host file that leads into the workspace as the workspace's own tab", async () => {
+    using _settings = setup();
+    state.hostFiles = true;
+    useRightPanelStore.setState({ byThreadKey: {} });
+    const linkedPath = "/home/dev/workspace/linked.md";
+    useRightPanelStore.getState().openFile(threadRef, linkedPath);
+    const preview = markdownPreview(false, undefined, linkedPath);
+    state.file = { ...state.file!, workspacePath: "linked.md" };
+    await using screen = await render(inApp(preview));
+    const tab = () =>
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef);
+    await vi.waitFor(() => expect(tab()).toMatchObject({ relativePath: "linked.md" }));
+
+    const contents = state.file.contents;
+    state.file = null;
+    await screen.rerender(inApp(filePreview("linked.md")));
+    await expect.element(screen.getByRole("checkbox")).toBeVisible();
+    const checkbox = screen.container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    using _timers = fakeTimers();
+    await act(async () => checkbox.click());
+    await vi.advanceTimersByTimeAsync(500);
+    expect(state.writeFile.mock.calls).toEqual([
+      [
+        {
+          environmentId,
+          input: {
+            cwd: "/workspace",
+            relativePath: "linked.md",
+            contents: contents.replace("[ ]", "[x]"),
+          },
+        },
+      ],
+    ]);
+  });
+
+  it("keeps a host file's draft, unsaved, in the tab of the workspace it belongs to now", async () => {
+    using _settings = setup();
+    state.hostFiles = true;
+    const path = "/workspace/moved.md";
+    const beforeMove = markdownPreview(false, undefined, path);
+    await using screen = await render(inApp(cloneElement(beforeMove, { cwd: "/before-move" })));
+    await userEvent.click(screen.getByRole("checkbox"));
+    const save = screen.getByRole("button", { name: "Save", exact: true });
+    await expect.element(save).toBeVisible();
+
+    await screen.rerender(inApp(filePreview("moved.md")));
+    await expect.element(screen.getByRole("checkbox")).toBeChecked();
+    await expect.element(screen.getByRole("button", { name: "Discard changes" })).toBeVisible();
+    expect(state.writeFile).not.toHaveBeenCalled();
+
+    await userEvent.click(save);
+    await expect.element(save).not.toBeInTheDocument();
+    expect(state.writeFile.mock.calls).toEqual([
+      [{ environmentId, input: { path, contents: "- [x] Keep the rest of this file\n" } }],
+    ]);
+  });
+
+  it("does not let an edit be discarded while it is being saved", async () => {
+    using _settings = setup();
+    state.hostFiles = true;
+    let finishWrite = () => {};
+    state.writeFile.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishWrite = () => resolve(AsyncResult.success(undefined));
+        }),
+    );
+    await using screen = await render(
+      inApp(markdownPreview(false, undefined, "/srv/notes/saving.md")),
+    );
+    await userEvent.click(screen.getByRole("checkbox"));
+    const save = screen.getByRole("button", { name: "Save", exact: true });
+    await userEvent.click(save);
+    await expect.element(save).toBeDisabled();
+    await expect.element(screen.getByRole("button", { name: "Discard changes" })).toBeDisabled();
+    finishWrite();
+    await expect.element(save).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { name: "a protected file", path: "/srv/repo/.git/notes.md", hostFiles: true, readOnly: true },
+    { name: "a ~/ path", path: "~/notes.md", hostFiles: true, readOnly: false },
+    { name: "an older server", path: "/srv/notes.md", hostFiles: false, readOnly: false },
+  ])("opens $name read-only", async ({ path, hostFiles, readOnly }) => {
+    using _settings = setup();
+    state.hostFiles = hostFiles;
+    const preview = markdownPreview(false, undefined, path);
+    state.file = { ...state.file!, ...(readOnly ? { readOnly } : {}) };
+    await using screen = await render(preview);
+    await expect.element(screen.getByRole("checkbox")).toBeDisabled();
   });
 });
 

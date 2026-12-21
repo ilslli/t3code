@@ -162,14 +162,18 @@ it("offers to load a large remote PDF and reports an unavailable PDF separately"
   );
   try {
     await using screen = await render(
-      <PdfViewer src={url} title="Remote PDF" actions={<button type="button">Save file</button>} />,
+      <PdfViewer
+        src={url}
+        title="Remote PDF"
+        actions={<button type="button">Download file</button>}
+      />,
     );
-    const saveFile = screen.getByRole("button", { name: "Save file", exact: true });
+    const downloadFile = screen.getByRole("button", { name: "Download file", exact: true });
     await expect
       .element(screen.getByText("This file is too large to preview.", { exact: true }))
       .toBeVisible();
     await expect.element(screen.getByText("51.0 MB", { exact: true })).toBeVisible();
-    await expect.element(saveFile).not.toBeInTheDocument();
+    await expect.element(downloadFile).not.toBeInTheDocument();
     await expect.element(screen.getByRole("button", { name: "Next page" })).not.toBeInTheDocument();
     await expect.element(screen.getByRole("button", { name: "Zoom in" })).not.toBeInTheDocument();
     const region = screen.getByRole("region", { name: "Remote PDF" });
@@ -180,7 +184,7 @@ it("offers to load a large remote PDF and reports an unavailable PDF separately"
       .not.toBeInTheDocument();
     await screen.getByRole("button", { name: "Load anyway" }).click();
     await expect.element(screen.getByText("1 / 2 pages"), { timeout: 10_000 }).toBeVisible();
-    await expect.element(saveFile).toBeVisible();
+    await expect.element(downloadFile).toBeVisible();
 
     await screen.rerender(<PdfViewer key="local" src={url} title="Local PDF" isLocalFile />);
     await expect.element(screen.getByText("1 / 2 pages"), { timeout: 10_000 }).toBeVisible();

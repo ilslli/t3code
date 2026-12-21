@@ -22,7 +22,7 @@ test(
     await browser.keyboard.press("Control+p");
     await screen.getByPlaceholder("Search files…").fill(filename);
     await screen.getByRole("option", filename, { exact: false }).tap();
-    await screen.getByRole("button", "Save file", { exact: true }).waitFor();
+    await screen.getByRole("button", "Download file", { exact: true }).waitFor();
     await screen.getByRole("table", "Archive entries").waitFor();
 
     const filenameInView = () =>

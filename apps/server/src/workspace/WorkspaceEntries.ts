@@ -32,6 +32,7 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import * as WorkspaceSearchIndex from "./WorkspaceSearchIndex.ts";
+import { realpathWithFallback } from "./realpathWithFallback.ts";
 
 export class WorkspaceEntriesWindowsPathUnsupportedError extends Schema.TaggedError<WorkspaceEntriesWindowsPathUnsupportedError>()(
   "WorkspaceEntriesWindowsPathUnsupportedError",
@@ -451,7 +452,7 @@ export const make = Effect.gen(function* () {
                 .pipe(Effect.mapError(toError));
         const { entries, throughSymlink, nestedGitRoots } = yield* Effect.tryPromise({
           try: async () => {
-            const root = await NodeFSP.realpath(normalizedCwd);
+            const root = await realpathWithFallback(normalizedCwd);
             const isSameOrInside = (parent: string, child: string) => {
               const relativeChild = path.relative(parent, child);
               return (
@@ -466,7 +467,7 @@ export const make = Effect.gen(function* () {
               isSameOrInside(root, resolved)
                 ? !path.relative(root, resolved).split(path.sep).includes(".git")
                 : !isNetworkPath(resolved) && !resolved.split(path.sep).includes(".git");
-            const directory = await NodeFSP.realpath(target.absolutePath);
+            const directory = await realpathWithFallback(target.absolutePath);
             const relative = path.relative(root, directory);
             if (!isListable(directory) || target.relativePath.split("/").includes(".git")) {
               throw new Error("Directory must not be a network share or inside .git.");
@@ -480,7 +481,7 @@ export const make = Effect.gen(function* () {
                 let current = normalizedCwd;
                 for (const segment of target.relativePath.split("/").filter(Boolean)) {
                   current = path.join(current, segment);
-                  folders.push(await NodeFSP.realpath(current));
+                  folders.push(await realpathWithFallback(current));
                 }
                 return folders;
               })());

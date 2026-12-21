@@ -3,6 +3,7 @@ import { NonBlankString, NonNegativeInt, TrimmedNonEmptyString } from "./baseSch
 
 const FILESYSTEM_BROWSE_PATH_MAX_LENGTH = 4096;
 export const FILESYSTEM_METADATA_PATH_MAX_LENGTH = 4096;
+const FILESYSTEM_WRITE_PATH_MAX_LENGTH = 4096;
 
 export const FILESYSTEM_METADATA_BATCH_LIMIT = 64;
 
@@ -88,5 +89,67 @@ export class FilesystemBrowseError extends Schema.TaggedError<FilesystemBrowseEr
         decodedFilesystemBrowseErrorMessage(props) ??
         `Failed to browse filesystem path '${props.partialPath}'${cwd}.`,
     } as any);
+  }
+}
+
+export const FilesystemListRootsInput = Schema.Struct({});
+export type FilesystemListRootsInput = typeof FilesystemListRootsInput.Type;
+
+export const FilesystemRoot = Schema.Struct({
+  /** Absolute host path in the server's own spelling, such as `/` or `C:\`. */
+  path: NonBlankString,
+  label: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type FilesystemRoot = typeof FilesystemRoot.Type;
+
+export const FilesystemListRootsResult = Schema.Struct({
+  roots: Schema.Array(FilesystemRoot),
+});
+export type FilesystemListRootsResult = typeof FilesystemListRootsResult.Type;
+
+export class FilesystemListRootsError extends Schema.TaggedError<FilesystemListRootsError>()(
+  "FilesystemListRootsError",
+  {
+    platform: TrimmedNonEmptyString,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return "Failed to list the top-level folders of this machine.";
+  }
+}
+
+export const FilesystemWriteFileInput = Schema.Struct({
+  /** Absolute path of a file that exists. `~/` paths and relative paths are refused. */
+  path: Schema.NonEmptyString.check(Schema.isMaxLength(FILESYSTEM_WRITE_PATH_MAX_LENGTH)),
+  contents: Schema.String,
+});
+export type FilesystemWriteFileInput = typeof FilesystemWriteFileInput.Type;
+
+export const FilesystemWriteFileResult = Schema.Struct({
+  path: Schema.NonEmptyString,
+});
+export type FilesystemWriteFileResult = typeof FilesystemWriteFileResult.Type;
+
+export const FilesystemWriteFileFailure = Schema.Literals([
+  "permission_denied",
+  "not_found",
+  /** A path no client may write, or one the server could not check. */
+  "protected_path",
+  "not_a_file",
+  "operation_failed",
+]);
+export type FilesystemWriteFileFailure = typeof FilesystemWriteFileFailure.Type;
+
+export class FilesystemWriteFileError extends Schema.TaggedError<FilesystemWriteFileError>()(
+  "FilesystemWriteFileError",
+  {
+    path: Schema.NonEmptyString,
+    failure: FilesystemWriteFileFailure,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return `Failed to write host file '${this.path}' (${this.failure}).`;
   }
 }

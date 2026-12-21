@@ -1,14 +1,22 @@
 import type { ProjectEntry } from "@t3tools/contracts";
-import { isWindowsAbsolutePath, isHostPath } from "@t3tools/shared/path";
+import { isHostPath, isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
 
 export interface FileBreadcrumb {
   label: string;
   path: string;
-  kind: "project" | "directory" | "file";
+  /** `host-root` is the level the Root directory tab lists, above every other host folder. */
+  kind: "project" | "host-root" | "directory" | "file";
 }
 
 export interface FileBreadcrumbChild extends ProjectEntry {
   label: string;
+}
+
+/** Null below a network share or the home folder, which the Root directory tab does not list. */
+function hostRootBreadcrumb(hostPath: string): FileBreadcrumb | null {
+  // The list of a Windows host's drives has no path, so `\` stands for it.
+  const path = hostPath.startsWith("/") ? "/" : isWindowsDrivePath(hostPath) ? "\\" : null;
+  return path === null ? null : { label: path, path, kind: "host-root" };
 }
 
 export function fileBreadcrumbs(projectName: string, relativePath: string): FileBreadcrumb[] {
@@ -20,8 +28,11 @@ export function fileBreadcrumbs(projectName: string, relativePath: string): File
   const homePath = relativePath.startsWith("~\\") ? `~/${relativePath.slice(2)}` : relativePath;
   const parts = homePath.split(windowsPath ? /[\\/]/ : "/").filter(Boolean);
   const root = relativePath.startsWith("\\\\") ? "\\\\" : relativePath.startsWith("/") ? "/" : "";
+  const first: FileBreadcrumb | null = hostPath
+    ? hostRootBreadcrumb(relativePath)
+    : { label: projectName, path: "", kind: "project" };
   return [
-    ...(hostPath ? [] : [{ label: projectName, path: "", kind: "project" as const }]),
+    ...(first === null ? [] : [first]),
     ...parts.map((part, index) => {
       const path = root + parts.slice(0, index + 1).join(separator);
       return {
@@ -61,8 +72,10 @@ export function trailChildOf(folder: string, trail: string): string | null {
 }
 
 export function joinHostPath(folder: string, relativePath: string): string {
-  const separator = isWindowsAbsolutePath(folder) ? "\\" : "/";
-  const base = folder.endsWith(separator) ? folder : `${folder}${separator}`;
+  const windowsPath = isWindowsAbsolutePath(folder);
+  const separator = windowsPath ? "\\" : "/";
+  const endsInSeparator = folder.endsWith(separator) || (windowsPath && folder.endsWith("/"));
+  const base = endsInSeparator ? folder : `${folder}${separator}`;
   return base + relativePath.split("/").join(separator);
 }
 

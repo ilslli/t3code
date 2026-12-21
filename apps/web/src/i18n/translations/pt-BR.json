@@ -5690,7 +5690,7 @@
   "1d97fd51ea7cfe62": "Ler arquivos",
   "58d242340f308726": "Navegar pelos arquivos do host, pesquisar workspaces e inspecionar alterações locais.",
   "96abb2b9f5588524": "Gravar arquivos",
-  "47767104cca3319b": "Editar arquivos do workspace e salvar planos no disco.",
+  "1a77faaae9bf1240": "Editar qualquer arquivo que o usuário do servidor possa alterar e salvar planos no disco.",
   "5986a583df122852": "Ver acesso",
   "bff56e91e88129a9": "Inspecionar links de pareamento e clientes autorizados.",
   "95379b7aea5e3958": "Gerenciar acesso",
@@ -6809,6 +6809,7 @@
   "32fc3d65c651252d": "Confirmar ação",
   "ba27d9c3929e12cb": "Esta ação exige sua confirmação.",
   "e74139c17fab1fa1": "Confirmar",
+  "e58ace32da3bf425": "Descartar alterações",
   "4e1e3ca19a39d805": ["Novo dispositivo conectado a ", ["environmentLabel"]],
   "eafabd7f251f7a5b": [
     "Novo dispositivo conectado a ",
@@ -12268,25 +12269,25 @@
   "13d102953829974d": "Não foi possível copiar o arquivo",
   "54367c72c33f08aa": "Aguarde o arquivo terminar de carregar antes de copiar.",
   "194297f5a3784c22": "Preparando o arquivo…",
-  "875b2caa1031dd9a": "Salvar arquivo",
+  "aa21e6ecb4091169": "Baixar arquivo",
   "67f96a9db7400aa3": "Remover do rascunho",
   "f7aa6eae5fea91c5": "Fechar",
-  "d4da469f450b0f5e": [
+  "56a1c747e47156a1": [
     "Pré-visualização limitada ao primeiro 1 MB de um arquivo de ",
     ["size"],
-    " bytes. Salve o arquivo para lê-lo por inteiro."
+    " bytes. Baixe o arquivo para lê-lo por inteiro."
   ],
-  "41b6d988e2415a3f": "Pré-visualização limitada ao primeiro 1 MB. Salve o arquivo para lê-lo por inteiro.",
+  "616738300e2478a3": "Pré-visualização limitada ao primeiro 1 MB. Baixe o arquivo para lê-lo por inteiro.",
   "b6b07d6a9d9ac3d8": "Sem pré-visualização para este arquivo",
-  "9511055c15c87e4c": [
-    "Salve-o para abrir em um app compatível com arquivos ",
+  "1cf9322b1b027779": [
+    "Baixe-o para abrir em um app compatível com arquivos ",
     {
       "i": 1,
       "v": "v"
     },
     "."
   ],
-  "d3170aa2bb08efbd": "Salve-o para abrir em um app compatível com este formato.",
+  "0e5f5cbe0a35bc77": "Baixe-o para abrir em um app compatível com este formato.",
   "1b40370b6fb3115f": ["Áudio indisponível. Abrir ", ["name"]],
   "fd17ae88c25015b1": ["Áudio indisponível. Tentar ", ["name"], " novamente"],
   "e659068c7ee0070c": ["Carregando ", ["name"]],
@@ -12396,6 +12397,14 @@
   "d3712f31ab236465": "Este arquivo não está disponível.",
   "7cf00bd57f039338": "Arquivo",
   "d78cfeb7477ba03b": "Esta conexão não pode ler arquivos do host.",
+  "e310823bd2dec2e3": "Diretório raiz",
+  "6735ba8d694e500f": [
+    "Não foi possível ler ",
+    ["path"],
+    ". O servidor pode não ter permissão para abrir."
+  ],
+  "8793219a0a794e18": "A busca inclui apenas as pastas que você abriu.",
+  "d120c5627b350d02": "Atualize o servidor do T3 Code deste ambiente para navegar pelo diretório raiz.",
   "9fff0b93f46f5dc7": "Abrir o arquivo no navegador de pré-visualização",
   "66d2a0e6e11d4d16": "Ocultar o explorador de arquivos",
   "7d27e8133c7cd702": "Mostrar o explorador de arquivos",
@@ -12455,9 +12464,10 @@
   "34b2fc1931b046b5": "Não foi possível decodificar a fonte.",
   "94745d08c731bde8": "A fonte demorou demais para carregar.",
   "07dc17c1a4e582d5": "A fonte está danificada ou não é compatível.",
-  "924d45f1b5ad9588": [["error"], " Salve-a para abrir em outro app."],
+  "b39dd6efc5935705": [["error"], " Baixe-a para abrir em outro app."],
   "e26efca047ed0020": "Pré-visualização da fonte",
   "570fc00b92df0235": "Um pequeno jabuti xereta viu dez cegonhas felizes.",
+  "9e19f2df0f58799f": "Salvar",
   "cc8b5716a766fe74": "O arquivo ainda está carregando. Tente novamente em instantes.",
   "c4a5b06fc0f4f2b0": "O visualizador de texto parou.",
   "1b8673101ad26dfd": "Não foi possível carregar o visualizador de texto. Feche o arquivo e tente novamente.",
@@ -12475,7 +12485,7 @@
       }
     ]
   ],
-  "b75105bef8f564a4": "Mostrando as primeiras 1.024 colunas. O código-fonte e o arquivo salvo mantêm todas as colunas.",
+  "7c7a7996306493bb": "Mostrando as primeiras 1.024 colunas. O código-fonte e o arquivo baixado mantêm todas as colunas.",
   "2a6e1b1f209c3888": "Este arquivo está vazio.",
   "192fc79eb3b5b2cb": "Este diagrama contém URLs de recursos, markup, metadados de nós ou configuração personalizada. Mostre o código Mermaid para inspecioná-lo com segurança.",
   "3de9550c8b6d41f4": [
@@ -12505,7 +12515,7 @@
   "c0dcfa827c8c6fc1": "Este notebook está vazio.",
   "a58519defb2dad1b": "A pré-visualização deste documento demorou demais. Abra-o em outro app.",
   "5ae735fc2dd948da": "Não foi possível carregar o visualizador do Office. Feche o arquivo e tente novamente.",
-  "59328be299fd24dc": [["error"], " Salve-o ou abra-o em outro app."],
+  "30913c127eb03b49": [["error"], " Baixe-o ou abra-o em outro app."],
   "c08a70b56de9ea4a": ["Planilha ", ["number"]],
   "878dcb18b94a11d9": ["Página ", ["number"]],
   "8112bef16ed1f818": [
@@ -12548,12 +12558,12 @@
   "5cf1904d8d2547e8": "Não foi possível carregar o visualizador do Office.",
   "77aaf74150206a69": "Não foi possível ler a resposta do visualizador do Office.",
   "aabd9c9f4b98dfe1": "Ajustar à largura",
-  "50ee53f6920ebe57": "Pré-visualização limitada. Salve-o ou abra-o em outro app para ler o documento completo.",
+  "14edff275cb652b3": "Pré-visualização limitada. Baixe-o ou abra-o em outro app para ler o documento completo.",
   "3c2efcf4cb50041b": "Não foi possível renderizar esta página do PDF.",
   "3a6b49a55f30b585": "Este PDF demorou demais para carregar. Tente novamente.",
-  "fd18f75aef440ee9": "Pré-visualização limitada a 2.000 páginas. Salve este PDF para lê-lo por inteiro.",
+  "e43cd455774d9144": "Pré-visualização limitada a 2.000 páginas. Baixe este PDF para lê-lo por inteiro.",
   "d949cf8ebcd646f0": "Não foi possível abrir o PDF.",
-  "b5c379bbfd0add79": "Este PDF tem texto demais para pesquisar. Salve-o para pesquisar em outro app.",
+  "d22e66d68ca124a8": "Este PDF tem texto demais para pesquisar. Baixe-o para pesquisar em outro app.",
   "afb2d6c9004a4265": "Não foi possível pesquisar neste PDF.",
   "b8fcd89e68478e13": [
     [
@@ -12568,6 +12578,9 @@
   "8b66f7a0e87bdd36": "Ajustar largura",
   "7a7a8dede71dc0db": "Localizar no PDF",
   "00599d4c3d46849e": "Localizar no arquivo",
+  "aa995c2b9c89aa87": "Salvar as alterações deste arquivo antes de fechá-lo?",
+  "1fdbdfd39fe6ad48": ["Salvar as alterações de ", ["count"], " arquivos antes de fechá-los?"],
+  "e8eb2d4838d360c9": "Alterações descartadas não podem ser recuperadas.",
   "c1c52ebba3cc943a": "Próxima página correspondente",
   "b2c0f3e7631946a4": "Carregando a imagem…",
   "d97b3b273277772c": "Ajustar imagem",
@@ -12593,6 +12606,10 @@
   "aaf2510c07249f3b": "O caminho leva a um local fora do workspace.",
   "18f26fa9b4f77e2a": "Não foi possível acessar a pasta do workspace.",
   "623482ca8f86ccef": "Não foi possível acessar ou ler o arquivo. Ele pode não existir ou estar inacessível.",
+  "11f1d6e6738248a8": "O T3 Code não tem permissão para alterar este arquivo.",
+  "c25e853e74455f5a": "O arquivo não existe mais.",
+  "3d190ebfcd66d021": "Este arquivo está protegido e não pode ser alterado aqui.",
+  "d58444d13ff6c712": "Não foi possível gravar o arquivo.",
   "ae5369a4ed8ad286": "Carregando o arquivo",
   "e94ce5cca0d498b3": "Carregar mesmo assim",
   "f1437ead1647b865": "Não foi possível carregar o arquivo. Feche-o e tente novamente.",
@@ -23459,5 +23476,9 @@
   "e04f13145dc71ca0": "Etapas",
   "e1cac7d66b715d7d": "Tokens de saída",
   "f39cb9c5e2ccae9a": ["Renova em instantes · ", ["time"]],
-  "f8c03d0a639a0374": [["minutes"], " min"]
+  "f8c03d0a639a0374": [["minutes"], " min"],
+  "feb5987e3b4d33e9": "Unidades",
+  "b94d62fba6d5ce16": "Atualizar unidades",
+  "eb766d2abe26e711": "Voltar para as unidades",
+  "6d8af8bfc97a2a64": "As alterações não salvas em arquivos fora dos seus projetos serão perdidas quando o T3 Code reiniciar."
 }

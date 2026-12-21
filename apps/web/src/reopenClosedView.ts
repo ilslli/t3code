@@ -1,8 +1,10 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 
 import type { OpenPreviewMutation } from "./browser/openFileInPreview";
 import type { ClosedView, ClosedViewEntry } from "./closedViewStore";
 import { openPreviewSession } from "./components/preview/openPreviewSession";
+import { readPanelWorkspaceRoot } from "./openFileTab";
 import {
   rightPanelHostRef,
   type RightPanelSurface,
@@ -117,7 +119,9 @@ export async function reopenClosedView(
   const surface = view.surface;
   if (
     !options.workspaceAvailable &&
-    (surface.kind === "files" || (surface.kind === "file" && !surface.attachment))
+    (surface.kind === "files" ||
+      surface.kind === "host-files" ||
+      (surface.kind === "file" && !surface.attachment))
   )
     return false;
   switch (surface.kind) {
@@ -128,7 +132,14 @@ export async function reopenClosedView(
     case "file":
       if (surface.attachment) panels.openAttachment(ref, surface.attachment);
       else {
-        panels.openFile(ref, surface.relativePath, surface.revealLine ?? undefined);
+        panels.openFile(
+          ref,
+          workspaceRelativeFilePath(surface.relativePath, readPanelWorkspaceRoot(ref)) ??
+            surface.relativePath,
+          surface.revealLine ?? undefined,
+          "kept",
+          surface.openedFrom,
+        );
         if (typeof surface.folderTrail === "string") {
           panels.navigateFolder(ref, surface.id, surface.relativePath, surface.folderTrail);
         }
@@ -145,6 +156,10 @@ export async function reopenClosedView(
       }
       break;
     }
+    case "host-files":
+      if (typeof surface.rootPath === "string") panels.openHostRoot(ref, surface.rootPath);
+      else panels.open(ref, "host-files");
+      break;
     case "device":
       if (surface.target) {
         panels.openDevice(ref, surface.target);

@@ -66,7 +66,10 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
    arbitrary hosts (SSRF).
 8. **Client-side code execution.** Untrusted content running script in the web
    origin, the desktop renderer, or with access to preload or IPC.
-9. **Filesystem writes escaping workspace path rules.** Reads are separate:
+9. **Filesystem writes past the path rules.** A project write landing outside its
+   workspace, or a host file write that creates a file or changes a protected
+   one: Git's own files, T3 Code's secrets and databases, `/proc`, `/sys`, `/dev`,
+   and network paths, named directly or through a symbolic link. Reads are separate:
    `filesystem:read` intentionally covers the whole OS account.
 
 ## Intended, not vulnerabilities
@@ -86,6 +89,10 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   all others" removes them.
 - `filesystem:read` reads anything the server's OS user can read, including
   paths outside projects.
+- `filesystem:write` changes any existing file the server's OS user can write,
+  except protected ones (see 9). That includes files the user's shell or other
+  programs run, such as `~/.bashrc`, so a client holding it can end up running
+  code as that user.
 - Plain HTTP on a LAN or tailnet is the user's choice. `t3 serve` warns when
   advertising a non-loopback HTTP address. The iOS app allows arbitrary loads so
   it can reach these addresses.
@@ -137,7 +144,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 - Per-RPC scopes: [`auth/RpcAuthorization.ts`](apps/server/src/auth/RpcAuthorization.ts). It also enforces the scopes [`clientRpcPermissions.ts`](packages/contracts/src/clientRpcPermissions.ts) declares for client UI.
 - MCP: [`auth/McpOAuth.ts`](apps/server/src/auth/McpOAuth.ts), [`mcp/McpToolAccess.ts`](apps/server/src/mcp/McpToolAccess.ts), [`mcp/threadAccess.ts`](apps/server/src/mcp/threadAccess.ts), [`mcp/linkOrigin.ts`](apps/server/src/mcp/linkOrigin.ts)
 - Guest links: [`guest/GuestShareService.ts`](apps/server/src/guest/GuestShareService.ts)
-- Files and assets: [`workspace/WorkspaceFileSystem.ts`](apps/server/src/workspace/WorkspaceFileSystem.ts), [`assets/AssetAccess.ts`](apps/server/src/assets/AssetAccess.ts)
+- Files and assets: [`workspace/WorkspaceFileSystem.ts`](apps/server/src/workspace/WorkspaceFileSystem.ts), [`workspace/hostFileWrite.ts`](apps/server/src/workspace/hostFileWrite.ts), [`assets/AssetAccess.ts`](apps/server/src/assets/AssetAccess.ts)
 - Managed policy: [`apps/server/src/policy`](apps/server/src/policy)
 - T3 Connect: [`cloud/CloudLink.ts`](apps/server/src/cloud/CloudLink.ts), [`EnvironmentConnector.ts`](infra/relay/src/environments/EnvironmentConnector.ts)
 - Desktop preview isolation: [`preview/WebviewPreferences.ts`](apps/desktop/src/preview/WebviewPreferences.ts)

@@ -37,6 +37,8 @@ interface FileBreadcrumbsProps {
   readonly environmentId: EnvironmentId;
   /** Navigates to a folder; an empty path is the workspace root. */
   readonly onNavigateFolder: (relativePath: string) => void;
+  /** Opens the level above every host folder; null where the server cannot list it. */
+  readonly onNavigateHostRoot: (() => void) | null;
   readonly onOpenFile: (relativePath: string) => void;
   readonly projectName: string;
   /** Current path; an empty path is the workspace root. */
@@ -48,6 +50,11 @@ interface FileBreadcrumbsProps {
 
 function pathLabel(path: string, projectName: string): string {
   return path.slice(path.lastIndexOf("/") + 1) || projectName;
+}
+
+/** A host's top level goes by its label: the list of a Windows host's drives has no path. */
+function crumbTooltip(crumb: FileBreadcrumb): string {
+  return crumb.kind === "host-root" ? crumb.label : crumb.path;
 }
 
 function BreadcrumbLabel(props: {
@@ -295,7 +302,13 @@ function FolderBreadcrumb(props: {
           )}
         />
       }
-      label={props.crumb.path ? <TooltipPath>{props.crumb.path}</TooltipPath> : props.projectName}
+      label={
+        props.crumb.path ? (
+          <TooltipPath>{crumbTooltip(props.crumb)}</TooltipPath>
+        ) : (
+          props.projectName
+        )
+      }
     >
       <span className="block truncate">{props.crumb.label}</span>
     </SharedTooltipTrigger>
@@ -305,16 +318,24 @@ function FolderBreadcrumb(props: {
 /** Host paths outside the workspace omit contents menus; the browser already lists their destination. */
 export function FileBreadcrumbs(props: FileBreadcrumbsProps) {
   const hostPath = isHostPath(props.relativePath);
-  const breadcrumbs = fileBreadcrumbs(props.projectName, props.trail);
   const currentPath = breadcrumbPathOf(props.relativePath);
-  const currentIndex = breadcrumbs.findIndex((crumb) => crumb.path === currentPath);
   const gt = useGT();
+  const breadcrumbs = fileBreadcrumbs(props.projectName, props.trail).map((crumb) =>
+    crumb.kind === "host-root" && crumb.path !== "/" ? { ...crumb, label: gt`Drives` } : crumb,
+  );
+  const currentIndex = breadcrumbs.findIndex((crumb) => crumb.path === currentPath);
 
   return (
     <nav aria-label={gt`File path`} className="flex h-full">
       <ol className="flex items-center">
         {breadcrumbs.map((crumb, index) => {
           const current = index === currentIndex;
+          const navigate =
+            crumb.kind === "host-root"
+              ? props.onNavigateHostRoot
+              : hostPath && !isListableHostFolder(crumb.path)
+                ? null
+                : props.onNavigateFolder;
           return (
             <li
               key={crumb.path || "project"}
@@ -330,13 +351,13 @@ export function FileBreadcrumbs(props: FileBreadcrumbsProps) {
                     pathLabel={crumb.path || props.projectName}
                   />
                 </span>
-              ) : hostPath && !isListableHostFolder(crumb.path) ? (
-                <BreadcrumbLabel label={crumb.label} pathLabel={crumb.path} />
+              ) : navigate === null ? (
+                <BreadcrumbLabel label={crumb.label} pathLabel={crumbTooltip(crumb)} />
               ) : (
                 <FolderBreadcrumb
                   crumb={crumb}
                   descendant={index > currentIndex}
-                  onNavigate={props.onNavigateFolder}
+                  onNavigate={navigate}
                   projectName={props.projectName}
                 />
               )}

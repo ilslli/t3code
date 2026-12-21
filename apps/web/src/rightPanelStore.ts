@@ -12,6 +12,12 @@ import { useClosedViewStore } from "./closedViewStore";
 import { m } from "./i18n/messages";
 import { resolveStorage } from "./lib/storage";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
+import {
+  hostFilePathKey,
+  isAbsolutePath,
+  isHostPath,
+  workspaceRelativeFilePath,
+} from "@t3tools/shared/path";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   decodeLinkedThreadSurface,
@@ -24,6 +30,7 @@ import type { ChatFileAttachment } from "./types";
 const RIGHT_PANEL_KINDS = [
   "diff",
   "files",
+  "host-files",
   "file",
   "preview",
   "device",
@@ -41,6 +48,9 @@ export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 export type PullRequestDetailTab = "summary" | "guide" | "timeline" | "code";
 
 export type FileTabMode = "preview" | "kept";
+
+/** The panel a host file was opened from; its own tree stays beside the file. */
+export type FileOrigin = "host-files";
 
 export interface DeviceTabTarget {
   hostId: string;
@@ -68,6 +78,13 @@ export type RightPanelSurface =
       /** Set when breadcrumbs moved a folder browser up to the workspace root. */
       folderTrail?: string;
     }
+  /** The server host's whole file system; stays open beside the files opened from it. */
+  | {
+      id: "host-files";
+      kind: "host-files";
+      /** The drive shown on a host with several roots; absent while it lists them. */
+      rootPath?: string;
+    }
   | {
       id: `file:${string}` | `attachment:${string}`;
       kind: "file";
@@ -78,6 +95,8 @@ export type RightPanelSurface =
       attachment?: ChatFileAttachment;
       /** Deepest workspace path retained for navigating back down after moving up. */
       folderTrail?: string;
+      /** Absent for a host file opened any other way, such as from a chat link. */
+      openedFrom?: FileOrigin;
     }
   | {
       id: `pull-request:${string}`;
@@ -226,13 +245,16 @@ interface RightPanelStoreState {
     relativePath: string,
     line?: number,
     tabMode?: FileTabMode,
+    openedFrom?: FileOrigin,
   ) => void;
+  /** Opens the root directory on one of the host's drives, or on the list of them for null. */
+  openHostRoot: (ref: ScopedThreadRef, rootPath: string | null) => void;
   keepFile: (ref: ScopedThreadRef, relativePath: string) => void;
-  /** Moves in place; "" opens the root explorer. folderTrail keeps the return path; keepSource opens beside the source. */
+  /** Moves in place; "" opens the root explorer, null the host's root directory. folderTrail keeps the return path; keepSource opens beside the source. */
   navigateFolder: (
     ref: ScopedThreadRef,
     surfaceId: string,
-    relativePath: string,
+    relativePath: string | null,
     folderTrail: string,
     keepSource?: boolean,
   ) => void;
@@ -293,7 +315,17 @@ interface RightPanelStoreState {
     /** For tabs that closed: the tab that opened each one, to return to when it was active. */
     openerTabIds?: ReadonlyMap<string, string>,
   ) => void;
-  reconcileFileSurfaces: (ref: ScopedThreadRef, workspaceAvailable: boolean) => void;
+  /**
+   * Drops file tabs without a workspace. With `workspaceRoot`, a tab that names a file in it by
+   * absolute path, such as one opened before the thread moved there, becomes the workspace's tab.
+   */
+  reconcileFileSurfaces: (
+    ref: ScopedThreadRef,
+    workspaceAvailable: boolean,
+    workspaceRoot?: string,
+  ) => void;
+  /** Moves the tab opened by `hostPath` to the workspace file that the server found behind it. */
+  showWorkspaceFile: (ref: ScopedThreadRef, hostPath: string, workspacePath: string) => void;
   /** Drops panel terminals the server listed before, in the same snapshot, and no longer does. */
   reconcileTerminalSurfaces: (
     ref: ScopedThreadRef,
@@ -347,6 +379,8 @@ const singletonSurface = (
       return { id: "diff", kind };
     case "files":
       return { id: "files", kind };
+    case "host-files":
+      return hostFilesSurface(null);
     case "pull-requests":
       return { id: "pull-requests", kind };
     case "subagents":
@@ -355,6 +389,12 @@ const singletonSurface = (
       return { id: "device", kind };
   }
 };
+
+const hostFilesSurface = (rootPath: string | null): RightPanelSurface => ({
+  id: "host-files",
+  kind: "host-files",
+  ...(rootPath === null ? {} : { rootPath }),
+});
 
 const browserSurface = (tabId: string | null): RightPanelSurface =>
   tabId
@@ -378,11 +418,21 @@ function normalizeWorkspaceFilePath(requestedPath: string): string {
     : requestedPath.replace(/\/+$/, "") || requestedPath;
 }
 
+/** Compares host paths by the file they name, so `C:\\a` and `c:/a` share a tab. */
+const showsFile = (surface: RightPanelSurface, path: string): surface is FileSurface =>
+  surface.kind === "file" &&
+  surface.attachment === undefined &&
+  (surface.relativePath === path ||
+    (isAbsolutePath(path) &&
+      isAbsolutePath(surface.relativePath) &&
+      hostFilePathKey(surface.relativePath) === hostFilePathKey(path)));
+
 const fileSurface = (
   relativePath: string,
   revealLine: number | null,
   revealRequestId: number,
   tabMode?: FileTabMode,
+  openedFrom?: FileOrigin,
 ): FileSurface => ({
   id: `file:${relativePath}`,
   kind: "file",
@@ -390,6 +440,7 @@ const fileSurface = (
   revealLine,
   revealRequestId,
   ...(tabMode === "preview" ? { tabMode: "preview" } : {}),
+  ...(openedFrom === "host-files" && isHostPath(relativePath) ? { openedFrom } : {}),
 });
 
 const attachmentSurface = (attachment: ChatFileAttachment): RightPanelSurface => ({
@@ -717,6 +768,49 @@ const withoutTerminal = (
   };
 };
 
+/** Turns a host file's tab into the tab its workspace has for that file, or into its first one. */
+const withWorkspaceFileTab = (
+  current: ThreadRightPanelState,
+  surface: FileSurface,
+  relativePath: string,
+): ThreadRightPanelState => {
+  const target = fileSurface(
+    relativePath,
+    surface.revealLine,
+    surface.revealRequestId,
+    surface.tabMode,
+  );
+  const active = current.activeSurfaceId === surface.id;
+  const exists = current.surfaces.some((entry) => entry.id === target.id);
+  return {
+    ...current,
+    activeSurfaceId: active ? target.id : current.activeSurfaceId,
+    surfaces: exists
+      ? current.surfaces.flatMap((entry) => {
+          if (entry === surface) return [];
+          // The line was asked for by the path that just opened.
+          return active && entry.kind === "file" && entry.id === target.id && target.revealLine
+            ? [{ ...entry, revealLine: target.revealLine, revealRequestId: target.revealRequestId }]
+            : [entry];
+        })
+      : current.surfaces.map((entry) => (entry === surface ? target : entry)),
+  };
+};
+
+/** Each tab that names a file of the workspace by absolute path becomes the workspace's own tab. */
+const withWorkspaceFileTabs = (
+  current: ThreadRightPanelState,
+  workspaceRoot: string | undefined,
+): ThreadRightPanelState =>
+  current.surfaces.reduce((panel, surface) => {
+    if (surface.kind !== "file" || surface.attachment) return panel;
+    if (!isAbsolutePath(surface.relativePath)) return panel;
+    const relativePath = workspaceRelativeFilePath(surface.relativePath, workspaceRoot);
+    return relativePath === null || relativePath === "."
+      ? panel
+      : withWorkspaceFileTab(panel, surface, relativePath);
+  }, current);
+
 const activated = (current: ThreadRightPanelState, surfaceId: string): ThreadRightPanelState =>
   current.surfaces.some((surface) => surface.id === surfaceId)
     ? { ...current, isOpen: true, activeSurfaceId: surfaceId }
@@ -774,6 +868,13 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                       const { folderTrail: _invalid, ...rest } = surface;
                       surface = rest;
                     }
+                    if (surface.kind === "host-files") {
+                      return [
+                        hostFilesSurface(
+                          typeof surface.rootPath === "string" ? surface.rootPath : null,
+                        ),
+                      ];
+                    }
                     if (surface.kind === "file") {
                       const revealLine =
                         typeof surface.revealLine === "number" &&
@@ -786,7 +887,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         surface.revealRequestId >= 0
                           ? surface.revealRequestId
                           : 0;
-                      const { tabMode, ...rest } = surface;
+                      const { tabMode, openedFrom, ...rest } = surface;
                       return [
                         {
                           ...rest,
@@ -798,6 +899,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                           rest.id.startsWith("file:")
                             ? { tabMode: "preview" as const }
                             : {}),
+                          ...(openedFrom === "host-files" ? { openedFrom } : {}),
                         },
                       ];
                     }
@@ -1266,20 +1368,19 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           }));
         }),
-      openFile: (ref, requestedPath, line, tabMode = "kept") =>
+      openFile: (ref, requestedPath, line, tabMode = "kept", openedFrom) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             if (requestedPath === ".") {
               return upsertSurface(current, singletonSurface("files"));
             }
-            const relativePath = normalizeWorkspaceFilePath(requestedPath);
+            const normalizedPath = normalizeWorkspaceFilePath(requestedPath);
+            const existing = current.surfaces.find((surface) => showsFile(surface, normalizedPath));
+            const relativePath = existing?.relativePath ?? normalizedPath;
+            // The tree beside it is the host's, so it cannot stand in for the Files tab.
+            const keepsExplorer = openedFrom === "host-files" && isHostPath(relativePath);
             const withoutStandaloneExplorer = current.surfaces.filter(
-              (surface) => surface.kind !== "files",
-            );
-            const surfaceId = `file:${relativePath}` as const;
-            const existing = withoutStandaloneExplorer.find(
-              (surface): surface is FileSurface =>
-                surface.id === surfaceId && surface.kind === "file",
+              (surface) => keepsExplorer || surface.kind !== "files",
             );
             const preview = tabMode === "preview" && (!existing || isPreviewFileSurface(existing));
             const surface = fileSurface(
@@ -1287,6 +1388,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               normalizeRevealLine(line),
               ++lastFileRevealRequestId,
               preview ? "preview" : "kept",
+              openedFrom,
             );
             const previewIndex = preview
               ? withoutStandaloneExplorer.findIndex(isPreviewFileSurface)
@@ -1307,13 +1409,28 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             };
           }),
         ),
+      openHostRoot: (ref, rootPath) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const target = hostFilesSurface(rootPath);
+            return upsertSurface(
+              {
+                ...current,
+                surfaces: current.surfaces.map((surface) =>
+                  surface.id === target.id ? target : surface,
+                ),
+              },
+              target,
+            );
+          }),
+        ),
       keepFile: (ref, requestedPath) =>
         set((state) => {
           const threadKey = scopedThreadKey(rightPanelHostRef(ref));
-          const surfaceId = `file:${normalizeWorkspaceFilePath(requestedPath)}` as const;
+          const path = normalizeWorkspaceFilePath(requestedPath);
           const existing = state.byThreadKey[threadKey]?.surfaces.find(
             (surface): surface is FileSurface & { tabMode: "preview" } =>
-              surface.id === surfaceId && isPreviewFileSurface(surface),
+              showsFile(surface, path) && isPreviewFileSurface(surface),
           );
           if (!existing) return state;
           const { tabMode: _tabMode, ...kept } = existing;
@@ -1329,12 +1446,15 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           userAction(state, scopedThreadKey(ref), (current) => {
             const index = current.surfaces.findIndex((surface) => surface.id === surfaceId);
             if (index < 0) return current;
+            const source = current.surfaces[index]!;
+            const openedFrom = source.kind === "file" ? source.openedFrom : undefined;
             const trail = folderTrail === relativePath ? {} : { folderTrail };
             const target: RightPanelSurface =
-              relativePath === ""
-                ? { ...singletonSurface("files"), ...trail }
-                : { ...fileSurface(relativePath, null, 1), ...trail };
-            const source = current.surfaces[index]!;
+              relativePath === null
+                ? hostFilesSurface(null)
+                : relativePath === ""
+                  ? { ...singletonSurface("files"), ...trail }
+                  : { ...fileSurface(relativePath, null, 1, undefined, openedFrom), ...trail };
             const existing = current.surfaces.some(
               (surface, i) => i !== index && surface.id === target.id,
             );
@@ -1343,7 +1463,11 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 const kept = keepSource ? [source] : [];
                 return existing ? kept : [...kept, target];
               }
-              return !existing && target.kind === "file" && surface.kind === "files"
+              if (surface.id === "host-files" && surface.id === target.id) return [target];
+              return !existing &&
+                target.kind === "file" &&
+                target.openedFrom === undefined &&
+                surface.kind === "files"
                 ? []
                 : [surface];
             });
@@ -1565,13 +1689,27 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         });
         if (next.byThreadKey !== state.byThreadKey) set(next);
       },
-      reconcileFileSurfaces: (ref, workspaceAvailable) => {
-        if (workspaceAvailable) return;
+      showWorkspaceFile: (ref, hostPath, workspacePath) =>
+        set((state) =>
+          automaticUpdate(state, scopedThreadKey(rightPanelHostRef(ref)), (current) => {
+            const surface = current.surfaces.find((entry) => showsFile(entry, hostPath));
+            return surface ? withWorkspaceFileTab(current, surface, workspacePath) : current;
+          }),
+        ),
+      reconcileFileSurfaces: (ref, workspaceAvailable, workspaceRoot) => {
         const state = get();
+        if (workspaceAvailable) {
+          const merged = automaticUpdate(state, scopedThreadKey(ref), (current) =>
+            withWorkspaceFileTabs(current, workspaceRoot),
+          );
+          if (merged.byThreadKey !== state.byThreadKey) set(merged);
+          return;
+        }
         const next = automaticUpdate(state, scopedThreadKey(ref), (current) => {
           const surfaces = current.surfaces.filter(
             (surface) =>
               surface.kind !== "files" &&
+              surface.kind !== "host-files" &&
               (surface.kind !== "file" || surface.attachment !== undefined),
           );
           if (surfaces.length === current.surfaces.length) return current;

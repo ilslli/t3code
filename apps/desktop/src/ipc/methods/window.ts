@@ -37,6 +37,7 @@ import * as DesktopCustomFrontend from "../../app/DesktopCustomFrontend.ts";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import * as DesktopPrimaryPaste from "../../app/DesktopPrimaryPaste.ts";
+import * as DesktopUnsavedChanges from "../../app/DesktopUnsavedChanges.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import * as DesktopShellEnvironment from "../../shell/DesktopShellEnvironment.ts";
 import * as DesktopWslBackend from "../../wsl/DesktopWslBackend.ts";
@@ -626,6 +627,15 @@ export const revealWindow = DesktopIpc.makeIpcMethod({
       return;
     }
     yield* electronWindow.reveal(window.value);
+  }),
+});
+
+export const setUnsavedChanges = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.SET_UNSAVED_CHANGES_CHANNEL,
+  payload: Schema.Boolean,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.setUnsavedChanges")(function* (unsaved) {
+    yield* (yield* DesktopUnsavedChanges.DesktopUnsavedChanges).report(unsaved);
   }),
 });
 

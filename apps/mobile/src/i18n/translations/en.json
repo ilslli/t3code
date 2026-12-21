@@ -9919,7 +9919,7 @@
   "1d97fd51ea7cfe62": "Read files",
   "58d242340f308726": "Browse host files, search workspaces, and inspect local changes.",
   "96abb2b9f5588524": "Write files",
-  "47767104cca3319b": "Edit workspace files and save plans to disk.",
+  "1a77faaae9bf1240": "Edit any file the server user can change, and save plans to disk.",
   "5986a583df122852": "View access",
   "bff56e91e88129a9": "Inspect pairing links and authorized clients.",
   "95379b7aea5e3958": "Manage access",

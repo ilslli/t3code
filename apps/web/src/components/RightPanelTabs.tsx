@@ -59,6 +59,7 @@ import {
   FileDiff,
   Files,
   Globe2,
+  HardDrive,
   MessagesSquare,
   Plus,
   TerminalSquare,
@@ -128,6 +129,7 @@ import { FaviconImage } from "./preview/PreviewFaviconIcon";
 import { previewBridge } from "./preview/previewBridge";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { preventThumbButtonFocus, takeThumbButtonNavigation } from "./preview/thumbButtons";
+import { hostFilesSurfaceActions, type HostFilesSurfaceOption } from "./chat/hostFilesSurface";
 import { PierreEntryIcon } from "./chat/PierreEntryIcon";
 import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { resolvePullRequestReferenceHost } from "./pullRequest/pullRequestDetail.logic";
@@ -185,6 +187,8 @@ export interface RightPanelTabsProps {
   onAddTerminal: () => void;
   onAddDiff: () => void;
   onAddFiles: () => void;
+  /** Absent where the host's root directory is not offered. */
+  hostFiles?: HostFilesSurfaceOption | undefined;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
@@ -379,6 +383,8 @@ function RightPanelEmptyState(props: {
   onAddTerminal: () => void;
   onAddDiff: () => void;
   onAddFiles: () => void;
+  /** Absent where the host's root directory is not offered. */
+  hostFiles?: HostFilesSurfaceOption | undefined;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
@@ -426,6 +432,7 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.files),
       onClick: props.onAddFiles,
     },
+    ...hostFilesSurfaceActions(props.hostFiles),
     {
       label: msg("Diff"),
       icon: FileDiff,
@@ -669,6 +676,8 @@ function surfaceTitle(
       return resolve(msg("Diff"));
     case "files":
       return resolve(msg("Files"));
+    case "host-files":
+      return resolve(msg("Root directory"));
     case "file":
       return surface.relativePath.slice(
         Math.max(surface.relativePath.lastIndexOf("/"), surface.relativePath.lastIndexOf("\\")) + 1,
@@ -765,6 +774,8 @@ function SurfaceIcon({
       return <FileDiff className="size-3 shrink-0" />;
     case "files":
       return <Files className="size-3 shrink-0" />;
+    case "host-files":
+      return <HardDrive className="size-3 shrink-0" />;
     case "file":
       return (
         <PierreEntryIcon
@@ -1395,6 +1406,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.files),
       onClick: props.onAddFiles,
     },
+    ...hostFilesSurfaceActions(props.hostFiles),
     {
       label: msg("Diff"),
       icon: FileDiff,
@@ -1990,6 +2002,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddTerminal={props.onAddTerminal}
             onAddDiff={props.onAddDiff}
             onAddFiles={props.onAddFiles}
+            hostFiles={props.hostFiles}
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}

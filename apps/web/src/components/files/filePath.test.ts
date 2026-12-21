@@ -1,15 +1,17 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { fileBreadcrumbChildren, fileBreadcrumbs } from "./filePath";
+import { fileBreadcrumbChildren, fileBreadcrumbs, joinHostPath, trailChildOf } from "./filePath";
 
 describe("fileBreadcrumbs", () => {
   it("starts host paths outside the workspace at the filesystem root", () => {
     expect(fileBreadcrumbs("t3code", "/tmp/t3-cleanup/report.md")).toEqual([
+      { label: "/", path: "/", kind: "host-root" },
       { label: "tmp", path: "/tmp", kind: "directory" },
       { label: "t3-cleanup", path: "/tmp/t3-cleanup", kind: "directory" },
       { label: "report.md", path: "/tmp/t3-cleanup/report.md", kind: "file" },
     ]);
     expect(fileBreadcrumbs("t3code", "C:\\Temp\\report.md")).toEqual([
+      { label: "\\", path: "\\", kind: "host-root" },
       { label: "C:", path: "C:\\", kind: "directory" },
       { label: "Temp", path: "C:\\Temp", kind: "directory" },
       { label: "report.md", path: "C:\\Temp\\report.md", kind: "file" },
@@ -19,6 +21,20 @@ describe("fileBreadcrumbs", () => {
       "\\\\server\\share",
       "\\\\server\\share\\report.md",
     ]);
+    expect(fileBreadcrumbs("t3code", "/")).toEqual([{ label: "/", path: "/", kind: "host-root" }]);
+    expect(trailChildOf("/", "/tmp/t3-cleanup/report.md")).toBe("tmp");
+    expect(trailChildOf("C:\\", "C:\\Temp\\report.md")).toBe("Temp");
+  });
+});
+
+describe("joinHostPath", () => {
+  it.each([
+    ["/", "etc/hosts", "/etc/hosts"],
+    ["C:\\", "Users/me/a.txt", "C:\\Users\\me\\a.txt"],
+    ["C:/", "Users", "C:/Users"],
+    ["C:\\Users", "me", "C:\\Users\\me"],
+  ])("joins %s and %s", (folder, relativePath, expected) => {
+    expect(joinHostPath(folder, relativePath)).toBe(expected);
   });
 });
 

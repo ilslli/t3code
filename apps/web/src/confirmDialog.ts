@@ -2,8 +2,12 @@ import type { ConfirmDialogOptions, ConfirmDialogVariant } from "@t3tools/contra
 
 import { useThreadPopoutStore } from "./threadPopoutStore";
 
+/** Closing unsaved files has a second way to go ahead besides confirming. */
+export type ConfirmDialogAnswer = "confirm" | "discard" | "cancel";
+
 type Confirmation = {
   readonly message: string;
+  readonly kind?: "unsaved-changes";
   readonly variant: ConfirmDialogVariant;
   readonly initialFocus: ConfirmDialogOptions["initialFocus"];
 };
@@ -16,7 +20,7 @@ const idleState: ConfirmDialogState = { status: "idle" };
 
 function createConfirmDialogQueue() {
   let state: ConfirmDialogState = idleState;
-  const pending: Array<Confirmation & { resolve: (confirmed: boolean) => void }> = [];
+  const pending: Array<Confirmation & { resolve: (answer: ConfirmDialogAnswer) => void }> = [];
   const listeners = new Set<() => void>();
 
   function publish(next: ConfirmDialogState) {
@@ -27,14 +31,22 @@ function createConfirmDialogQueue() {
   function showNext() {
     const next = pending[0];
     if (!next) return publish(idleState);
-    const { message, variant, initialFocus } = next;
-    publish({ status: "confirming", message, variant, initialFocus });
+    const { resolve: _resolve, ...confirmation } = next;
+    publish({ status: "confirming", ...confirmation });
   }
 
   function reset() {
     listeners.clear();
-    for (const confirmation of pending.splice(0)) confirmation.resolve(false);
+    for (const confirmation of pending.splice(0)) confirmation.resolve("cancel");
     state = idleState;
+  }
+
+  function ask(confirmation: Confirmation) {
+    if (listeners.size === 0) return undefined;
+    return new Promise<ConfirmDialogAnswer>((resolve) => {
+      pending.push({ ...confirmation, resolve });
+      if (state.status === "idle") showNext();
+    });
   }
 
   return {
@@ -46,21 +58,18 @@ function createConfirmDialogQueue() {
       };
     },
     request(message: string, options?: ConfirmDialogOptions) {
-      if (listeners.size === 0) return undefined;
-      return new Promise<boolean>((resolve) => {
-        pending.push({
-          message,
-          variant: options?.variant ?? "default",
-          initialFocus: options?.initialFocus,
-          resolve,
-        });
-        if (state.status === "idle") showNext();
-      });
+      return ask({
+        message,
+        variant: options?.variant ?? "default",
+        initialFocus: options?.initialFocus,
+      })?.then((answer) => answer === "confirm");
     },
+    requestUnsavedChanges: (message: string) =>
+      ask({ message, kind: "unsaved-changes", variant: "default", initialFocus: "confirm" }),
     // A late click or animation callback must never answer the next question.
-    respond(shown: ConfirmDialogState, confirmed: boolean) {
+    respond(shown: ConfirmDialogState, answer: ConfirmDialogAnswer) {
       if (state !== shown || state.status !== "confirming") return;
-      pending.shift()?.resolve(confirmed);
+      pending.shift()?.resolve(answer);
       publish({ ...state, status: "closing" });
     },
     completeClose(shown: ConfirmDialogState) {
@@ -97,6 +106,16 @@ export function requestConfirmDialog(
 ): Promise<boolean> | undefined {
   if (view?.closed) return undefined;
   return confirmDialogsFor(view).request(message, options);
+}
+
+/** Asks whether to save, discard or keep editing. A window without a host keeps the edits. */
+export async function requestUnsavedChangesDialog(
+  message: string,
+  view: Window,
+): Promise<"save" | "discard" | "cancel"> {
+  if (view.closed) return "cancel";
+  const answer = (await confirmDialogsFor(view).requestUnsavedChanges(message)) ?? "cancel";
+  return answer === "confirm" ? "save" : answer;
 }
 
 export function isConfirmDialogActive(): boolean {

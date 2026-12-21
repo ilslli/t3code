@@ -21,8 +21,10 @@ import {
   clearProjectFileQueryData,
   confirmProjectFileQueryData,
   getOptimisticProjectFileQueryData,
+  getUnsavedProjectFileQueryData,
   resolveProjectFileQueryData,
   setProjectFileQueryData,
+  showSavedProjectFileQueryData,
 } from "./projectFilesQueryState";
 
 const environmentId = EnvironmentId.make("environment-project-files-query-test");
@@ -68,6 +70,14 @@ describe("project files queries", () => {
       byteLength: 20,
       truncated: false,
     });
+
+    const file = { environmentId, cwd: "/repo", relativePath: "convex.json" };
+    const writtenByLink = { contents: '{"nodeVersion":"18"}', truncated: false };
+    showSavedProjectFileQueryData(file, writtenByLink);
+    expect(
+      getUnsavedProjectFileQueryData(environmentId, "/repo", "convex.json")?.contents,
+      "a write through another path of the file keeps the draft made by this one",
+    ).toBe('{"nodeVersion":"22"}');
 
     expect(
       confirmProjectFileQueryData(environmentId, "/repo", "convex.json", '{"nodeVersion":"22"}'),

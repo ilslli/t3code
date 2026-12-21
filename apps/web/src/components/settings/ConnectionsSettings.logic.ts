@@ -158,6 +158,25 @@ export function selectQrEndpointOption<T extends QrEndpointOption>(
   );
 }
 
+export type PendingWslChange =
+  | { readonly kind: "disable"; readonly wasWslOnly: boolean }
+  | { readonly kind: "distro"; readonly nextDistro: string | null }
+  | { readonly kind: "enable"; readonly nextDistro: string | null }
+  | { readonly kind: "wsl-only"; readonly nextValue: boolean };
+
+/** Whether the change can relaunch the app, rather than only start or stop the WSL backend. */
+export function wslChangeMayRestartApp(change: PendingWslChange, wslOnly: boolean): boolean {
+  switch (change.kind) {
+    case "disable":
+      return change.wasWslOnly;
+    case "distro":
+      return wslOnly;
+    case "enable":
+    case "wsl-only":
+      return true;
+  }
+}
+
 export async function applyWslEnableSelection(input: {
   readonly bridge: WslEnableBridge;
   readonly mode: "both" | "wsl-only";

@@ -5655,7 +5655,7 @@
   "1d97fd51ea7cfe62": "Läsa filer",
   "58d242340f308726": "Bläddra bland värdens filer, söka i arbetsytor och granska lokala ändringar.",
   "96abb2b9f5588524": "Skriva filer",
-  "47767104cca3319b": "Redigera filer i arbetsytan och spara planer på disk.",
+  "1a77faaae9bf1240": "Redigera alla filer som serverns användare kan ändra och spara planer på disk.",
   "5986a583df122852": "Visa åtkomst",
   "bff56e91e88129a9": "Granska parkopplingslänkar och auktoriserade klienter.",
   "95379b7aea5e3958": "Hantera åtkomst",
@@ -6746,6 +6746,7 @@
   "32fc3d65c651252d": "Bekräfta åtgärd",
   "ba27d9c3929e12cb": "Den här åtgärden kräver din bekräftelse.",
   "e74139c17fab1fa1": "Bekräfta",
+  "e58ace32da3bf425": "Kasta ändringar",
   "4e1e3ca19a39d805": ["Ny enhet inloggad på ", ["environmentLabel"]],
   "eafabd7f251f7a5b": [
     "Ny enhet inloggad på ",
@@ -12180,25 +12181,25 @@
   "13d102953829974d": "Kunde inte kopiera filen",
   "54367c72c33f08aa": "Vänta tills filen har lästs in innan du kopierar.",
   "194297f5a3784c22": "Förbereder fil…",
-  "875b2caa1031dd9a": "Spara fil",
+  "aa21e6ecb4091169": "Ladda ner fil",
   "67f96a9db7400aa3": "Ta bort från utkastet",
   "f7aa6eae5fea91c5": "Stäng",
-  "d4da469f450b0f5e": [
+  "56a1c747e47156a1": [
     "Förhandsvisningen är begränsad till den första 1 MB av en fil på ",
     ["size"],
-    " byte. Spara filen för att läsa hela."
+    " byte. Ladda ner filen för att läsa hela."
   ],
-  "41b6d988e2415a3f": "Förhandsvisningen är begränsad till den första 1 MB. Spara filen för att läsa hela.",
+  "616738300e2478a3": "Förhandsvisningen är begränsad till den första 1 MB. Ladda ner filen för att läsa hela.",
   "b6b07d6a9d9ac3d8": "Ingen förhandsvisning för den här filen",
-  "9511055c15c87e4c": [
-    "Spara den för att öppna den i en app som stöder ",
+  "1cf9322b1b027779": [
+    "Ladda ner den för att öppna den i en app som stöder ",
     {
       "i": 1,
       "v": "v"
     },
     "-filer."
   ],
-  "d3170aa2bb08efbd": "Spara den för att öppna den i en app som stöder det här filformatet.",
+  "0e5f5cbe0a35bc77": "Ladda ner den för att öppna den i en app som stöder det här filformatet.",
   "1b40370b6fb3115f": ["Ljudet är inte tillgängligt. Öppna ", ["name"]],
   "fd17ae88c25015b1": ["Ljudet är inte tillgängligt. Försök igen med ", ["name"]],
   "e659068c7ee0070c": ["Läser in ", ["name"]],
@@ -12308,6 +12309,14 @@
   "d3712f31ab236465": "Den här filen är inte tillgänglig.",
   "7cf00bd57f039338": "Fil",
   "d78cfeb7477ba03b": "Den här anslutningen kan inte läsa värdens filer.",
+  "e310823bd2dec2e3": "Rotkatalog",
+  "6735ba8d694e500f": [
+    "Det gick inte att läsa ",
+    ["path"],
+    ". Servern kanske inte har behörighet att öppna den."
+  ],
+  "8793219a0a794e18": "Endast mappar som du har öppnat genomsöks.",
+  "d120c5627b350d02": "Uppdatera T3 Code-servern i den här miljön för att bläddra i dess rotkatalog.",
   "9fff0b93f46f5dc7": "Öppna filen i förhandsvisningens webbläsare",
   "66d2a0e6e11d4d16": "Dölj filutforskaren",
   "7d27e8133c7cd702": "Visa filutforskaren",
@@ -12367,9 +12376,10 @@
   "34b2fc1931b046b5": "Teckensnittet kunde inte avkodas.",
   "94745d08c731bde8": "Det tog för lång tid att läsa in teckensnittet.",
   "07dc17c1a4e582d5": "Teckensnittet är skadat eller stöds inte.",
-  "924d45f1b5ad9588": [["error"], " Spara det för att öppna det i en annan app."],
+  "b39dd6efc5935705": [["error"], " Ladda ner det för att öppna det i en annan app."],
   "e26efca047ed0020": "Förhandsvisning av teckensnitt",
   "570fc00b92df0235": "Flygande bäckasiner söka hwila på mjuka tuvor.",
+  "9e19f2df0f58799f": "Spara",
   "cc8b5716a766fe74": "Filen läses fortfarande in. Försök igen om en stund.",
   "c4a5b06fc0f4f2b0": "Textvisaren stoppades.",
   "1b8673101ad26dfd": "Kunde inte läsa in textvisaren. Stäng filen och försök igen.",
@@ -12387,7 +12397,7 @@
       }
     ]
   ],
-  "b75105bef8f564a4": "Visar de första 1 024 kolumnerna. Källa och Spara behåller alla kolumner.",
+  "7c7a7996306493bb": "Visar de första 1 024 kolumnerna. Källan och den nedladdade filen behåller alla kolumner.",
   "2a6e1b1f209c3888": "Den här filen är tom.",
   "192fc79eb3b5b2cb": "Det här diagrammet innehåller resurs-URL:er, markup, nodmetadata eller anpassad konfiguration. Visa Mermaid-källan för att granska det säkert.",
   "3de9550c8b6d41f4": [
@@ -12417,7 +12427,7 @@
   "c0dcfa827c8c6fc1": "Den här notebooken är tom.",
   "a58519defb2dad1b": "Det tog för lång tid att förhandsvisa dokumentet. Öppna det i en annan app.",
   "5ae735fc2dd948da": "Kunde inte läsa in Office-visaren. Stäng filen och försök igen.",
-  "59328be299fd24dc": [["error"], " Spara den eller öppna den i en annan app."],
+  "30913c127eb03b49": [["error"], " Ladda ner den eller öppna den i en annan app."],
   "c08a70b56de9ea4a": ["Blad ", ["number"]],
   "878dcb18b94a11d9": ["Sida ", ["number"]],
   "8112bef16ed1f818": [
@@ -12460,12 +12470,12 @@
   "5cf1904d8d2547e8": "Kunde inte läsa in Office-visaren.",
   "77aaf74150206a69": "Kunde inte läsa svaret från Office-visaren.",
   "aabd9c9f4b98dfe1": "Anpassa till bredd",
-  "50ee53f6920ebe57": "Förhandsvisningen är begränsad. Spara den eller öppna den i en annan app för att läsa hela dokumentet.",
+  "14edff275cb652b3": "Förhandsvisningen är begränsad. Ladda ner den eller öppna den i en annan app för att läsa hela dokumentet.",
   "3c2efcf4cb50041b": "Den här PDF-sidan kunde inte renderas.",
   "3a6b49a55f30b585": "Det tog för lång tid att läsa in PDF:en. Försök igen.",
-  "fd18f75aef440ee9": "Förhandsvisningen är begränsad till 2 000 sidor. Spara PDF:en för att läsa hela.",
+  "e43cd455774d9144": "Förhandsvisningen är begränsad till 2 000 sidor. Ladda ner PDF:en för att läsa hela.",
   "d949cf8ebcd646f0": "Det gick inte att öppna PDF:en.",
-  "b5c379bbfd0add79": "Den här PDF:en har för mycket text för att sökas igenom. Spara den för att söka i en annan app.",
+  "d22e66d68ca124a8": "Den här PDF:en har för mycket text för att sökas igenom. Ladda ner den för att söka i en annan app.",
   "afb2d6c9004a4265": "Kunde inte söka i den här PDF:en.",
   "b8fcd89e68478e13": [
     [
@@ -12480,6 +12490,9 @@
   "8b66f7a0e87bdd36": "Anpassa bredd",
   "7a7a8dede71dc0db": "Sök i PDF",
   "00599d4c3d46849e": "Sök i filen",
+  "aa995c2b9c89aa87": "Vill du spara ändringarna i filen innan du stänger den?",
+  "1fdbdfd39fe6ad48": ["Vill du spara ändringarna i ", ["count"], " filer innan du stänger dem?"],
+  "e8eb2d4838d360c9": "Kastade ändringar kan inte återställas.",
   "c1c52ebba3cc943a": "Nästa matchande sida",
   "b2c0f3e7631946a4": "Läser in bild…",
   "d97b3b273277772c": "Anpassa bild",
@@ -12505,6 +12518,10 @@
   "aaf2510c07249f3b": "Sökvägen leder till en plats utanför arbetsytan.",
   "18f26fa9b4f77e2a": "Det gick inte att komma åt arbetsytans mapp.",
   "623482ca8f86ccef": "Det gick inte att komma åt eller läsa filen. Den kan saknas eller vara otillgänglig.",
+  "11f1d6e6738248a8": "T3 Code saknar behörighet att ändra den här filen.",
+  "c25e853e74455f5a": "Filen finns inte längre.",
+  "3d190ebfcd66d021": "Den här filen är skyddad och kan inte ändras här.",
+  "d58444d13ff6c712": "Det gick inte att skriva till filen.",
   "ae5369a4ed8ad286": "Läser in fil",
   "e94ce5cca0d498b3": "Läs in ändå",
   "f1437ead1647b865": "Filen kunde inte läsas in. Stäng den och försök igen.",
@@ -23292,5 +23309,9 @@
   "e04f13145dc71ca0": "Steg",
   "e1cac7d66b715d7d": "Utdatatoken",
   "f39cb9c5e2ccae9a": ["Återställs strax · ", ["time"]],
-  "f8c03d0a639a0374": [["minutes"], " min"]
+  "f8c03d0a639a0374": [["minutes"], " min"],
+  "feb5987e3b4d33e9": "Enheter",
+  "b94d62fba6d5ce16": "Uppdatera enheter",
+  "eb766d2abe26e711": "Tillbaka till enheterna",
+  "6d8af8bfc97a2a64": "Osparade ändringar i filer utanför dina projekt går förlorade när T3 Code startar om."
 }

@@ -29,11 +29,13 @@ import {
   selectSelectedRightPanelSurface,
   selectThreadPanelOpen,
   selectThreadRightPanelState,
+  type FileOrigin,
   type FileTabMode,
   type RightPanelSurface,
   useRightPanelStore,
   withPullRequestUrlHost,
 } from "../../rightPanelStore";
+import { openFileTab } from "../../openFileTab";
 import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { setActivePreviewTab } from "../../previewStateStore";
 import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
@@ -80,6 +82,7 @@ interface RightPanelActionsInput {
   readonly subagentsSurfaceAvailable: boolean;
   readonly gitCwd: string | null;
   readonly activeProjectCwd: string | null;
+  readonly activeWorkspaceRoot: string | undefined;
   readonly onDiffPanelOpen: (() => void) | undefined;
 }
 
@@ -120,6 +123,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     subagentsSurfaceAvailable,
     gitCwd,
     activeProjectCwd,
+    activeWorkspaceRoot,
     onDiffPanelOpen,
   } = input;
 
@@ -185,6 +189,11 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().open(activeThreadRef, "files");
   };
   const addFilesSurfaceStable = useStableCallback(addFilesSurface);
+  const addHostFilesSurface = () => {
+    if (!activeThreadRef || !activeProject) return;
+    useRightPanelStore.getState().open(activeThreadRef, "host-files");
+  };
+  const addHostFilesSurfaceStable = useStableCallback(addHostFilesSurface);
   const addPullRequestsSurface = () => {
     if (!activeThreadRef || !pullRequestsSurfaceAvailable) return;
     useRightPanelStore.getState().open(activeThreadRef, "pull-requests");
@@ -204,9 +213,13 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().open(activeThreadRef, "device");
   };
   const addDeviceSurfaceStable = useStableCallback(addDeviceSurface);
-  const openFileSurface = (relativePath: string, tabMode?: FileTabMode) => {
+  const openFileSurface = (
+    relativePath: string,
+    tabMode?: FileTabMode,
+    openedFrom?: FileOrigin,
+  ) => {
     if (!activeThreadRef || !activeProject) return;
-    useRightPanelStore.getState().openFile(activeThreadRef, relativePath, undefined, tabMode);
+    openFileTab(activeThreadRef, relativePath, activeWorkspaceRoot, tabMode, openedFrom);
   };
   const openFileSurfaceStable = useStableCallback(openFileSurface);
   const keepFileSurface = (relativePath: string) => {
@@ -384,6 +397,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     addDeviceSurfaceStable,
     addDiffSurfaceStable,
     addFilesSurfaceStable,
+    addHostFilesSurfaceStable,
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
     addSubagentsSurfaceStable,

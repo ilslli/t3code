@@ -18,6 +18,7 @@ import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { UnsavedFilesRestartWarning } from "./UnsavedFilesRestartWarning";
 
 // Toggling relaunches desktop; the switch reflects startup state.
 export function LocalEnvironmentSetting() {
@@ -80,6 +81,7 @@ export function LocalEnvironmentSetting() {
               {enabled
                 ? gt`T3 Code will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected.`
                 : gt`T3 Code will restart and start running a server on this computer again.`}
+              <UnsavedFilesRestartWarning />
             </AlertDialogDescription>
           </AlertDialogHeader>
           {error ? <p className="px-6 pb-4 text-sm text-destructive">{error}</p> : null}

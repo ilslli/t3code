@@ -6,9 +6,14 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, describe, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
@@ -23,7 +28,12 @@ import { vi } from "vite-plus/test";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeFSP>();
-  return { ...actual, realpath: vi.fn(actual.realpath), open: vi.fn(actual.open) };
+  return {
+    ...actual,
+    realpath: vi.fn(actual.realpath),
+    open: vi.fn(actual.open),
+    lstat: vi.fn(actual.lstat),
+  };
 });
 
 const whitespaceFilePaths =
@@ -144,6 +154,81 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
     );
   });
 
+  describe("listRoots", () => {
+    /** Windows PowerShell answering with `stdout`, or never when it is null. */
+    const windowsHost = (stdout: string | null, scripts: Array<string> = []) =>
+      WorkspaceFileSystem.make.pipe(
+        Effect.map((service) =>
+          service.listRoots().pipe(Effect.provideService(HostProcess.Platform, "win32")),
+        ),
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make((command) => {
+            if (command._tag === "StandardCommand") scripts.push(String(command.args.at(-1)));
+            if (stdout === null) return Effect.never;
+            const output = Stream.make(new TextEncoder().encode(stdout));
+            return Effect.succeed(
+              ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(1),
+                exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+                exitStatus: Effect.succeed({
+                  _tag: "Exited",
+                  code: ChildProcessSpawner.ExitCode(0),
+                }),
+                isRunning: Effect.succeed(false),
+                kill: () => Effect.void,
+                unref: Effect.succeed(Effect.void),
+                stdin: Sink.drain,
+                stdout: output,
+                stderr: Stream.empty,
+                all: output,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+              }),
+            );
+          }),
+        ),
+        Effect.provide(layerKnownWorkspacesTest),
+        Effect.flatten,
+      );
+
+    it.effect("starts at / on a POSIX host", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        expect(
+          yield* service.listRoots().pipe(Effect.provideService(HostProcess.Platform, "linux")),
+        ).toEqual({ roots: [{ path: "/" }] });
+      }),
+    );
+
+    it.effect("lists the local drives of a Windows host with their volume labels", () =>
+      Effect.gen(function* () {
+        const scripts: Array<string> = [];
+        expect(yield* windowsHost("C:\\\tWindows\r\nD:\\\t\r\ne:\\\t 数据 \r\n", scripts)).toEqual({
+          roots: [
+            { path: "C:\\", label: "Windows" },
+            { path: "D:\\" },
+            { path: "E:\\", label: "数据" },
+          ],
+        });
+        // Asking a mapped drive whether it is ready signs in to its share, or hangs on a lost one.
+        const [byType, ready] = (scripts[0] ?? "").split("$_.IsReady");
+        expect(byType?.match(/(?<=DriveType -eq ')\w+/g)).toEqual(["Fixed", "Removable"]);
+        expect(ready).toBeDefined();
+      }),
+    );
+
+    it.effect("fails rather than showing a Windows host without drives", () =>
+      Effect.gen(function* () {
+        const empty = yield* windowsHost("\r\n").pipe(Effect.flip);
+        expect(empty._tag).toBe("FilesystemListRootsError");
+        const hung = yield* Effect.forkChild(windowsHost(null).pipe(Effect.flip));
+        yield* TestClock.adjust("15 seconds");
+        expect((yield* Fiber.join(hung))._tag).toBe("FilesystemListRootsError");
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+  });
+
   describe("readFile", () => {
     it.effect("reads UTF-8 files relative to the workspace root", () =>
       Effect.gen(function* () {
@@ -161,6 +246,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           contents: "export const answer = 42;\n",
           byteLength: 26,
           truncated: false,
+          realPath: yield* Effect.promise(() => NodeFSP.realpath(`${cwd}/src/index.ts`)),
         });
 
         const bomContents = "\uFEFFexport const answer = 42;\n";
@@ -204,6 +290,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           contents: "# Report\n",
           byteLength: 9,
           truncated: false,
+          realPath: yield* Effect.promise(() => NodeFSP.realpath(absolutePath)),
         });
 
         for (const relativePath of whitespaceFilePaths) {
@@ -235,6 +322,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             contents: "# Notes\n",
             byteLength: 8,
             truncated: false,
+            realPath: yield* Effect.promise(() => NodeFSP.realpath(`${home}/.claude/CLAUDE.md`)),
           });
         }),
     );
@@ -284,6 +372,53 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           ]);
           const result = yield* service.readFile({ cwd, relativePath: gitBashPath });
           expect(result).toMatchObject({ contents: "# Notes\n", truncated: false });
+          const projectCwd = path.dirname(filePath);
+          expect(
+            yield* service.readFile({ cwd: projectCwd, relativePath: gitBashPath }),
+          ).toMatchObject({ realPath: filePath, workspacePath: "notes.md" });
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "names the workspace file that a path through a link reads",
+      () =>
+        Effect.gen(function* () {
+          const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const dir = yield* fs.realPath(yield* makeTempDir);
+          const repo = path.join(dir, "data/repo");
+          yield* writeTextFile(repo, "src/app.ts", "app\n");
+          yield* writeTextFile(repo, ".git/HEAD", "ref: refs/heads/main\n");
+          yield* writeTextFile(dir, "data/outside.conf", "outside\n");
+          yield* fs.symlink(path.join(dir, "data"), path.join(dir, "home"));
+          yield* fs.symlink("app.ts", path.join(repo, "src/latest.ts"));
+          yield* fs.symlink(path.join(repo, "src/app.ts"), path.join(dir, "shortcut.ts"));
+          const linkedRepo = path.join(dir, "home/repo");
+          const read = (cwd: string, relativePath: string) =>
+            service
+              .readFile({ cwd, relativePath })
+              .pipe(Effect.map(({ realPath, workspacePath }) => ({ realPath, workspacePath })));
+          const realPath = path.join(repo, "src/app.ts");
+          const app = { realPath, workspacePath: "src/app.ts" };
+
+          expect(yield* read(repo, path.join(linkedRepo, "src/app.ts"))).toEqual(app);
+          expect(yield* read(linkedRepo, path.join(repo, "src/app.ts"))).toEqual(app);
+          expect(yield* read(linkedRepo, path.join(dir, "shortcut.ts"))).toEqual(app);
+          expect(
+            yield* read(repo, path.join(linkedRepo, "src/latest.ts")),
+            "a link in the workspace keeps the name it has in Files",
+          ).toEqual({ realPath, workspacePath: "src/latest.ts" });
+          expect(yield* read(linkedRepo, "src/app.ts")).toEqual({ realPath });
+
+          const outside = path.join(dir, "data/outside.conf");
+          expect(yield* read(repo, path.join(dir, "home/outside.conf"))).toEqual({
+            realPath: outside,
+          });
+          expect(
+            (yield* read(repo, path.join(linkedRepo, ".git/HEAD"))).workspacePath,
+            "neither editor can write it, so it stays the read-only host file",
+          ).toBeUndefined();
         }),
     );
 
@@ -681,6 +816,272 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           expect(yield* fileSystem.readFileString(path.join(cwd, relativePath))).toBe("ok\n");
         }
       }),
+    );
+  });
+
+  describe("writeHostFile", () => {
+    it.effect("overwrites an existing host file and keeps its BOM and permissions", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const file = path.join(yield* makeTempDir, "app.conf");
+        yield* fileSystem.writeFileString(file, "\uFEFFport = 8080\nhost = old\n");
+        yield* fileSystem.chmod(file, 0o640);
+        const before = yield* fileSystem.stat(file);
+
+        for (const contents of ["port = 1\n", "port = 443\nhost = a much longer value\n"]) {
+          yield* service.writeHostFile({ path: file, contents });
+          expect([...(yield* fileSystem.readFile(file))]).toEqual([
+            ...new TextEncoder().encode(`\uFEFF${contents}`),
+          ]);
+        }
+
+        const after = yield* fileSystem.stat(file);
+        expect([after.mode, after.ino]).toEqual([before.mode, before.ino]);
+      }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)("writes a symlink's target and keeps the link", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* makeTempDir;
+        yield* writeTextFile(dir, "available/site", "old\n");
+        yield* fileSystem.symlink("available/site", path.join(dir, "enabled"));
+
+        yield* service.writeHostFile({ path: path.join(dir, "enabled"), contents: "new\n" });
+
+        expect(yield* fileSystem.readFileString(path.join(dir, "available/site"))).toBe("new\n");
+        expect(yield* fileSystem.readLink(path.join(dir, "enabled"))).toBe("available/site");
+      }),
+    );
+
+    it.effect("names a missing file and a folder apart, and creates nothing", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* makeTempDir;
+        yield* fileSystem.makeDirectory(path.join(dir, "folder"));
+        if (symlinksSupported) {
+          yield* fileSystem.symlink(path.join(dir, "gone"), path.join(dir, "dangling"));
+        }
+        const entries = yield* fileSystem.readDirectory(dir);
+
+        for (const [name, failure] of [
+          ["missing.conf", "not_found"],
+          ["missing/nested.conf", "not_found"],
+          ...(symlinksSupported ? [["dangling", "not_found"] as const] : []),
+          ["folder", "not_a_file"],
+        ] as const) {
+          const error = yield* service
+            .writeHostFile({ path: path.join(dir, name), contents: "x" })
+            .pipe(Effect.flip);
+          expect(error).toMatchObject({ _tag: "FilesystemWriteFileError", failure });
+        }
+        expect((yield* fileSystem.readDirectory(dir)).toSorted()).toEqual(entries.toSorted());
+      }),
+    );
+
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "refuses a FIFO instead of writing into its reader",
+      () =>
+        Effect.gen(function* () {
+          const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const path = yield* Path.Path;
+          const fifo = path.join(yield* makeTempDir, "pipe");
+          yield* spawner.string(ChildProcess.make("mkfifo", [fifo]));
+          const error = yield* service
+            .writeHostFile({ path: fifo, contents: "x" })
+            .pipe(Effect.flip);
+          expect(error.failure).toBe("not_a_file");
+        }),
+    );
+
+    it.effect("reports a refused permission apart and leaves the file alone", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const file = path.join(yield* makeTempDir, "root-owned.conf");
+        yield* fileSystem.writeFileString(file, "original\n");
+        // chmod does not stop a root test run, so the open is refused directly.
+        vi.mocked(NodeFSP.open).mockRejectedValueOnce(
+          Object.assign(new Error("EACCES"), { code: "EACCES" }),
+        );
+
+        const error = yield* service
+          .writeHostFile({ path: file, contents: "edited\n" })
+          .pipe(Effect.flip);
+
+        expect(error.failure).toBe("permission_denied");
+        expect(yield* fileSystem.readFileString(file)).toBe("original\n");
+      }),
+    );
+
+    it.effect("keeps the old contents when the disk fills up", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const actual = yield* Effect.promise(() =>
+          vi.importActual<typeof NodeFSP>("node:fs/promises"),
+        );
+        const file = path.join(yield* makeTempDir, "app.conf");
+        yield* fileSystem.writeFileString(file, "original\n");
+        vi.mocked(NodeFSP.open).mockImplementationOnce(async (...args) => {
+          const handle = await actual.open(...args);
+          const write = handle.write.bind(handle) as (
+            buffer: Uint8Array,
+            offset: number,
+            length: number,
+            position: number,
+          ) => Promise<{ bytesWritten: number; buffer: Uint8Array }>;
+          let full = false;
+          handle.write = (async (
+            buffer: Uint8Array,
+            offset: number,
+            _length: number,
+            position: number,
+          ) => {
+            if (full) throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
+            full = true;
+            return write(buffer, offset, 3, position);
+          }) as typeof handle.write;
+          return handle;
+        });
+
+        const error = yield* service
+          .writeHostFile({ path: file, contents: "a replacement longer than the original\n" })
+          .pipe(Effect.flip);
+
+        expect(error.failure).toBe("operation_failed");
+        expect(yield* fileSystem.readFileString(file)).toBe("original\n");
+      }),
+    );
+
+    it.effect("refuses protected files, which also open read-only", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const config = yield* ServerConfig.ServerConfig;
+        const path = yield* Path.Path;
+        const dir = yield* makeTempDir;
+        yield* writeTextFile(dir, ".git/config", "original\n");
+        yield* writeTextFile(dir, "bare/HEAD", "original\n");
+        yield* writeTextFile(dir, "bare/objects/info/packs", "original\n");
+        yield* writeTextFile(dir, "bare/refs/heads/main", "original\n");
+        yield* writeTextFile(config.secretsDir, "host-write.bin", "original\n");
+        yield* writeTextFile(config.stateDir, "host-write.sqlite", "original\n");
+        const gitFiles = [path.join(dir, ".git/config"), path.join(dir, "bare/HEAD")];
+        const serverFiles = [
+          path.join(config.secretsDir, "host-write.bin"),
+          path.join(config.stateDir, "host-write.sqlite"),
+        ];
+        const links: Array<string> = [];
+        if (symlinksSupported) {
+          for (const [index, target] of [...gitFiles, ...serverFiles].entries()) {
+            const link = path.join(dir, `link-${index}`);
+            yield* fileSystem.symlink(target, link);
+            links.push(link);
+          }
+          // The link resolves outside the Git folder that names it.
+          yield* writeTextFile(dir, "plain", "original\n");
+          yield* fileSystem.symlink(path.join(dir, "plain"), path.join(dir, ".git/shared"));
+          links.push(path.join(dir, ".git/shared"));
+        }
+
+        for (const protectedPath of [...gitFiles, ...serverFiles, ...links]) {
+          const error = yield* service
+            .writeHostFile({ path: protectedPath, contents: "edited\n" })
+            .pipe(Effect.flip);
+          expect([protectedPath, error.failure]).toEqual([protectedPath, "protected_path"]);
+          expect(yield* fileSystem.readFileString(protectedPath)).toBe("original\n");
+        }
+        for (const gitFile of [
+          ...gitFiles,
+          ...links.filter((link) => /link-[01]$|shared$/.test(link)),
+        ]) {
+          const read = yield* service.readFile({ cwd: dir, relativePath: gitFile });
+          expect([gitFile, read.readOnly]).toEqual([gitFile, true]);
+        }
+      }),
+    );
+
+    it.effect("refuses a path it cannot check", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const file = path.join(yield* makeTempDir, "app.conf");
+        yield* fileSystem.writeFileString(file, "original\n");
+        vi.mocked(NodeFSP.lstat).mockRejectedValueOnce(
+          Object.assign(new Error("EIO"), { code: "EIO" }),
+        );
+
+        const error = yield* service
+          .writeHostFile({ path: file, contents: "edited\n" })
+          .pipe(Effect.flip);
+
+        expect(error.failure).toBe("protected_path");
+        expect(yield* fileSystem.readFileString(file)).toBe("original\n");
+      }),
+    );
+
+    it.effect("refuses relative, home and network paths without touching them", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const open = vi.mocked(NodeFSP.open).mockClear();
+        const realpath = vi.mocked(NodeFSP.realpath).mockClear();
+        for (const requestedPath of [
+          "notes.md",
+          "../notes.md",
+          "~/.bashrc",
+          "\\\\attacker.test\\s\\a.md",
+          "//attacker.test/s/a.md",
+        ]) {
+          const error = yield* service
+            .writeHostFile({ path: requestedPath, contents: "x" })
+            .pipe(Effect.flip);
+          expect([requestedPath, error.failure]).toEqual([requestedPath, "protected_path"]);
+        }
+        expect(open).not.toHaveBeenCalled();
+        expect(realpath).not.toHaveBeenCalled();
+      }),
+    );
+
+    // Opening one of these for writing can already act on the kernel or a device.
+    it.effect.runIf(HostProcess.Platform.defaultValue() === "linux")(
+      "never opens kernel and device files for writing",
+      () =>
+        Effect.gen(function* () {
+          const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const dir = yield* makeTempDir;
+          const link = path.join(dir, "version");
+          yield* fileSystem.symlink("/proc/version", link);
+          const open = vi.mocked(NodeFSP.open).mockClear();
+          for (const requestedPath of [
+            "/proc/version",
+            "/sys/t3code-missing",
+            "/dev/t3code-missing",
+            `${dir}/../../../../../../proc/version`,
+            link,
+          ]) {
+            const error = yield* service
+              .writeHostFile({ path: requestedPath, contents: "" })
+              .pipe(Effect.flip);
+            expect([requestedPath, error.failure]).toEqual([requestedPath, "protected_path"]);
+          }
+          expect(open).not.toHaveBeenCalled();
+          expect(
+            (yield* service.readFile({ cwd: dir, relativePath: "/proc/version" })).readOnly,
+          ).toBe(true);
+        }),
     );
   });
 });

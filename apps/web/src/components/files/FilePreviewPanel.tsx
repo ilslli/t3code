@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
+import { type FileOrigin, type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
 import {
   DownloadIcon,
   CopyIcon,
@@ -75,6 +75,7 @@ import {
 import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPreview";
 import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
+import { useHostFilesSupported } from "~/components/chat/hostFilesSurface";
 import { OpenInPicker } from "~/components/chat/OpenInPicker";
 import { fileManagerActionForPath } from "~/components/chat/OpenInPicker.logic";
 import { MediaVideoPlayer } from "~/components/media/MediaVideoPlayer";
@@ -90,7 +91,7 @@ import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import type { ChatFileAttachment } from "~/types";
-import { isHostPath } from "@t3tools/shared/path";
+import { isAbsolutePath, isHostPath, isNetworkPath } from "@t3tools/shared/path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -114,6 +115,7 @@ import { BrowserDocumentFrame, isPdfPreviewFile } from "./BrowserDocumentFrame";
 import { DelimitedTablePreview } from "./DelimitedTablePreview";
 import { PreviewImage } from "./PreviewImage";
 import FileBrowserPanel from "./FileBrowserPanel";
+import HostFilesPanel from "./HostFilesPanel";
 import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
@@ -157,18 +159,22 @@ import { projectFileCacheKey } from "./fileContentRevision";
 import {
   filePreviewReadErrorMessage,
   isMarkdownPreviewFile,
+  RENDER_MARKDOWN_STORAGE_KEY,
   resolveFilePreviewPath,
   shouldShowFileExplorer,
   workspaceAssetResource,
 } from "./filePreviewMode";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
-import { changeFileSaveSession, useFileSaveSession } from "./fileSaveSessions";
+import { HostFileSaveActions } from "./HostFileSaveActions";
+import { changeFileSaveSession, useFileSaveSession, useFileSaveTarget } from "./fileSaveSessions";
+import { type FileSaveTarget, fileSaveTarget, savesManually } from "./fileSaveTarget";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import {
   getOptimisticProjectFileQueryData,
   getProjectFileContents,
   getProjectFileQueryAtom,
   setProjectFileQueryData,
+  showSavedProjectFileQueryData,
   useProjectFileQuery,
 } from "./projectFilesQueryState";
 
@@ -189,10 +195,11 @@ interface FilePreviewPanelProps {
   openInShortcutEnabled: boolean;
   revealLine: number | null;
   revealRequestId: number;
-  onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
-  onNavigateFolder: (relativePath: string, folderTrail: string, keepSource: boolean) => void;
+  onOpenFile: (relativePath: string, tabMode?: FileTabMode, openedFrom?: FileOrigin) => void;
+  onNavigateFolder: (relativePath: string | null, folderTrail: string, keepSource: boolean) => void;
   /** Retained descendant breadcrumb path after navigating up; see navigateFolder. */
   folderTrail: string | undefined;
+  openedFrom?: FileOrigin | undefined;
   onPendingChange: (relativePath: string, pending: boolean) => void;
   selectedFilePending: boolean;
   workspaceMutationId: string | null;
@@ -203,7 +210,6 @@ const MermaidFilePreview = lazy(() =>
 );
 
 const FILE_EXPLORER_STORAGE_KEY = "t3code.fileExplorerOpen";
-const RENDER_MARKDOWN_STORAGE_KEY = "t3code.renderMarkdown";
 const RENDER_BROWSER_FILE_STORAGE_KEY = "t3code.renderBrowserFile";
 const RENDER_TABLE_STORAGE_KEY = "t3code.renderTable";
 type FilePostRender = <LAnnotation>(
@@ -430,7 +436,7 @@ function WorkspacePdfSaveAction(props: {
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, props.resource);
   return (
     <FileSurfaceAction
-      label={saving ? gt`Preparing file…` : gt`Save file`}
+      label={saving ? gt`Preparing file…` : gt`Download file`}
       disabled={saving}
       onPress={() => {
         setSaving(true);
@@ -450,7 +456,7 @@ function WorkspacePdfSaveAction(props: {
           .catch((cause: unknown) =>
             toastManager.add({
               type: "error",
-              title: gt`Could not save file`,
+              title: gt`Could not download file`,
               description: thrownErrorMessage(cause, m) ?? gt`Please try again.`,
             }),
           )
@@ -934,11 +940,14 @@ function editableFileContents(
   cwd: string,
   relativePath: string,
   contents: string,
+  reloads: number,
 ): FileContents {
   return {
     name: relativePath,
     contents,
-    cacheKey: `editor:${environmentId}:${projectFileCacheKey(cwd, relativePath, contents)}`,
+    // The editor keeps its draft while the key stays the same, and a reload can bring back the very
+    // contents it started from.
+    cacheKey: `editor:${environmentId}:${reloads}:${projectFileCacheKey(cwd, relativePath, contents)}`,
   };
 }
 
@@ -1016,12 +1025,14 @@ function EditableFileSurface({
   const saveTarget = { environmentId, cwd, relativePath };
   useFileSaveSession(saveTarget, onPendingChange);
   // Retain file identity for echoed editor changes; only external changes replace the editor's draft.
+  const [reloads, setReloads] = useState(0);
   const [externalFile, setExternalFile] = useState(() =>
-    editableFileContents(environmentId, cwd, relativePath, contents),
+    editableFileContents(environmentId, cwd, relativePath, contents, reloads),
   );
   const [editedContents, setEditedContents] = useState<string | null>(null);
   if (contents !== (editedContents ?? externalFile.contents)) {
-    setExternalFile(editableFileContents(environmentId, cwd, relativePath, contents));
+    setReloads(reloads + 1);
+    setExternalFile(editableFileContents(environmentId, cwd, relativePath, contents, reloads + 1));
     setEditedContents(null);
     // A reload from disk can remove the line a comment draft sits on; the draft would stay
     // hidden yet keep line selection and the comment button off for the whole file.
@@ -1391,7 +1402,7 @@ function EditableFileSurface({
 }
 
 function RenderedMarkdownSurface({
-  environmentId,
+  saveTarget,
   cwd,
   relativePath,
   contents,
@@ -1401,6 +1412,7 @@ function RenderedMarkdownSurface({
   onPendingChange,
 }: Omit<
   EditableFileSurfaceProps,
+  | "environmentId"
   | "resolvedTheme"
   | "composerDraftTarget"
   | "revealLine"
@@ -1409,21 +1421,30 @@ function RenderedMarkdownSurface({
   | "onPostRender"
   | "onEditorChange"
 > & {
+  saveTarget: FileSaveTarget;
   threadRef: ScopedThreadRef;
   readOnly: boolean;
   workspaceMutationId: string | null;
 }) {
-  const saveTarget = { environmentId, cwd, relativePath };
   useFileSaveSession(saveTarget, onPendingChange);
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
   const onTaskListChange = readOnly
     ? undefined
     : ({ markerOffset, checked }: { readonly markerOffset: number; readonly checked: boolean }) => {
         const currentContents =
-          getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? contents;
+          getOptimisticProjectFileQueryData(
+            saveTarget.environmentId,
+            saveTarget.cwd,
+            saveTarget.relativePath,
+          )?.contents ?? contents;
         const nextContents = setMarkdownTaskChecked(currentContents, markerOffset, checked);
         if (nextContents === currentContents) return;
-        setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
+        setProjectFileQueryData(
+          saveTarget.environmentId,
+          saveTarget.cwd,
+          saveTarget.relativePath,
+          nextContents,
+        );
         changeFileSaveSession(saveTarget, nextContents);
       };
 
@@ -1495,16 +1516,22 @@ function FilePreviewPanelContent({
   onOpenFile,
   onNavigateFolder,
   folderTrail,
+  openedFrom,
   onPendingChange,
   selectedFilePending,
   workspaceMutationId,
 }: FilePreviewPanelProps) {
-  const handlePendingChange = useStableCallback((path: string, pending: boolean) => {
-    if (pending) useRightPanelStore.getState().keepFile(threadRef, path);
-    onPendingChange(path, pending);
-  });
   const relativePath =
     attachment === undefined ? resolveFilePreviewPath(requestedPath, cwd) : requestedPath;
+  const handlePendingChange = useStableCallback((path: string, pending: boolean) => {
+    // Tabs learn of an unsaved host file from its draft, which other threads and projects share,
+    // and which can have been made by another path than this tab's.
+    const ofHostFile = isHostPath(path);
+    if (pending) {
+      useRightPanelStore.getState().keepFile(threadRef, ofHostFile ? (relativePath ?? path) : path);
+    }
+    if (!ofHostFile) onPendingChange(path, pending);
+  });
   const draft = typeof composerDraftTarget === "string";
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const quoteReadOnlySelection = (filePath: string, selection: ReadOnlySourceQuoteSelection) => {
@@ -1560,13 +1587,37 @@ function FilePreviewPanelContent({
   const fileAccess = useFilesystemReadAccess(environmentId, m);
   const { canReadFiles } = fileAccess;
   const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
+  // Attachments and folders keep the target unused; only a file's contents are read or written by it.
+  const tabTarget = fileSaveTarget(environmentId, cwd, relativePath ?? "");
+  const { target: saveTarget, hostFileUnsaved } = useFileSaveTarget(tabTarget);
+  const manualSave = attachment === undefined && savesManually(saveTarget);
   const file = useProjectFileQuery(
     environmentId,
-    cwd,
-    relativePath,
+    saveTarget.cwd,
+    relativePath === null ? null : saveTarget.relativePath,
     attachment === undefined && relativePath !== null,
     m,
   );
+  // The server answers this for a host path that leads into the workspace, such as through a link.
+  // Unsaved edits come without it, so their tab stays until they are saved or discarded.
+  const workspacePath =
+    attachment === undefined && savesManually(tabTarget) ? file.data?.workspacePath : undefined;
+  const showWorkspaceFile = useStableCallback((path: string) => {
+    if (relativePath === null || file.data === null) return;
+    // Contents kept from an earlier read can be older than what the workspace's tab has.
+    if (!file.isPending) {
+      const { contents, byteLength, truncated } = file.data;
+      showSavedProjectFileQueryData(
+        { environmentId, cwd, relativePath: path },
+        { contents, byteLength, truncated },
+      );
+    }
+    useRightPanelStore.getState().showWorkspaceFile(threadRef, relativePath, path);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the server can tell that a path leads into the workspace, and it answers with the contents, after the tab has opened
+  useEffect(() => {
+    if (workspacePath !== undefined) showWorkspaceFile(workspacePath);
+  }, [workspacePath, showWorkspaceFile]);
   const [fileRefreshRevision, setFileRefreshRevision] = useState(0);
   const attemptedPath = file.readError?.resolvedPath ?? file.readError?.operationPath;
   // Folder links fail file reads; retain mutation refresh to detect conversion to files. Host folders own
@@ -1589,12 +1640,34 @@ function FilePreviewPanelContent({
   });
   // Everything preview-related keys off previewPath; a folder has no preview.
   const previewPath = isFolder ? null : relativePath;
+  const hostFilesSupported = useHostFilesSupported(environmentId);
+  const hostTreePath =
+    openedFrom === "host-files" && hostFilesSupported && isHostFile && attachment === undefined
+      ? previewPath
+      : null;
+  const canEditFile =
+    canWriteFiles &&
+    !file.data?.truncated &&
+    !file.data?.readOnly &&
+    // The server writes host files by absolute path only, so `~/` files stay read-only.
+    (!manualSave ||
+      (hostFilesSupported &&
+        isAbsolutePath(saveTarget.relativePath) &&
+        !isNetworkPath(saveTarget.relativePath)));
+  const openFileFromTree = useStableCallback((path: string, tabMode?: FileTabMode) =>
+    onOpenFile(path, tabMode, openedFrom),
+  );
+  const refreshSelectedFile = () => {
+    if (!isDocument && !isPdf && !isMedia) file.refresh();
+    setFileRefreshRevision((value) => value + 1);
+  };
   const [explorerOpen, setExplorerOpen] = useState(initialExplorerOpen);
   const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
   const showExplorer = shouldShowFileExplorer({
     relativePath: previewPath,
     explorerOpen,
     attachmentOpen: attachment !== undefined,
+    hostTree: hostTreePath !== null,
   });
   const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useLocalStorage(
     RENDER_MARKDOWN_STORAGE_KEY,
@@ -1663,11 +1736,9 @@ function FilePreviewPanelContent({
     !isDocument;
   const mayOpenEditor =
     previewPath !== null &&
-    !isHostFile &&
-    canWriteFiles &&
+    attachment === undefined &&
+    canEditFile &&
     file.error === null &&
-    !file.data?.truncated &&
-    !file.data?.readOnly &&
     !isMedia &&
     !isDocument &&
     !renderBrowserFile &&
@@ -1797,9 +1868,10 @@ function FilePreviewPanelContent({
       relativePath !== null &&
       // Skip mutation reads for media and documents; folders still detect conversion to files.
       (isFolder || (!isMedia && !isPdf && !isDocument)) &&
-      !selectedFilePending
+      // This tab's own read stays ready under edits that another path of the file holds.
+      (!selectedFilePending || saveTarget !== tabTarget)
       ? revisionedQuery(
-          getProjectFileQueryAtom(environmentId, cwd, relativePath),
+          getProjectFileQueryAtom(environmentId, tabTarget.cwd, tabTarget.relativePath),
           workspaceMutationId,
         )
       : NO_FILE_REVISION_ATOM,
@@ -1907,6 +1979,11 @@ function FilePreviewPanelContent({
                 cwd={cwd}
                 environmentId={environmentId}
                 onNavigateFolder={navigateToFolder}
+                onNavigateHostRoot={
+                  hostFilesSupported
+                    ? () => onNavigateFolder(null, breadcrumbTrail, !isFolder)
+                    : null
+                }
                 onOpenFile={onOpenFile}
                 projectName={projectName}
                 relativePath={breadcrumbPath}
@@ -1915,6 +1992,13 @@ function FilePreviewPanelContent({
               />
             </div>
           </ScrollArea>
+          {manualSave && hostFileUnsaved ? (
+            <HostFileSaveActions
+              key={saveTarget.relativePath}
+              target={saveTarget}
+              canSave={canEditFile}
+            />
+          ) : null}
           {absolutePath &&
           (environmentId === primaryEnvironmentId ||
             environmentId === hostEnvironmentId ||
@@ -1989,13 +2073,13 @@ function FilePreviewPanelContent({
             </FileSurfaceAction>
           ) : null}
           {handleSave ? (
-            <FileSurfaceAction label={gt`Save file`} onPress={handleSave}>
+            <FileSurfaceAction label={gt`Download file`} onPress={handleSave}>
               <DownloadIcon className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
           {/* Document previews render their actions here instead of a second header row. */}
           <div ref={setDocumentActionsSlot} className="contents" />
-          {!isHostFile && previewPath !== null ? (
+          {(!isHostFile || hostTreePath !== null) && previewPath !== null ? (
             <FileSurfaceAction
               label={explorerOpen ? gt`Hide file explorer` : gt`Show file explorer`}
               pressed={explorerOpen}
@@ -2006,7 +2090,11 @@ function FilePreviewPanelContent({
           ) : null}
         </div>
       ) : null}
-      {relativePath && !attachment && !isHostFile && !canWriteFiles && !fileAccess.isPending ? (
+      {relativePath &&
+      !attachment &&
+      (!isHostFile || hostFileUnsaved) &&
+      !canWriteFiles &&
+      !fileAccess.isPending ? (
         <div className="shrink-0 border-b px-3 py-1.5 text-2xs text-muted-foreground">
           <T>Read-only connection. Unsaved edits are kept until write access returns.</T>
         </div>
@@ -2185,16 +2273,14 @@ function FilePreviewPanelContent({
             ) : isMarkdown && renderMarkdown ? (
               <RenderedMarkdownSurface
                 key={relativePath}
-                environmentId={environmentId}
+                saveTarget={saveTarget}
                 cwd={cwd}
                 relativePath={relativePath}
                 threadRef={threadRef}
                 contents={file.data.contents}
                 // A refresh re-mints embedded images too; their cached URLs keep the old bytes.
                 workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
-                readOnly={
-                  file.data.truncated || file.data.readOnly === true || isHostFile || !canWriteFiles
-                }
+                readOnly={!canEditFile}
                 onPendingChange={handlePendingChange}
               />
             ) : tableDelimiter && renderTable ? (
@@ -2205,10 +2291,7 @@ function FilePreviewPanelContent({
                 truncated={file.data.truncated}
                 delimiter={tableDelimiter}
               />
-            ) : file.data.truncated ||
-              file.data.readOnly === true ||
-              isHostFile ||
-              !canWriteFiles ? (
+            ) : !canEditFile ? (
               <WorkspaceSourcePreview
                 key={`${threadRef.threadId}:${relativePath}`}
                 cwd={cwd}
@@ -2224,8 +2307,8 @@ function FilePreviewPanelContent({
                   key={`${threadRef.threadId}:${relativePath}:${resolvedTheme}`}
                   environmentId={environmentId}
                   projectId={projectId}
-                  cwd={cwd}
-                  relativePath={relativePath}
+                  cwd={saveTarget.cwd}
+                  relativePath={saveTarget.relativePath}
                   composerDraftTarget={composerDraftTarget}
                   contents={file.data.contents}
                   resolvedTheme={resolvedTheme}
@@ -2248,34 +2331,44 @@ function FilePreviewPanelContent({
                 if (event.key === "Enter") focusEditorOnTreeRowClickOrEnter(event);
               }}
             >
-              <FileBrowserPanel
-                key={`${environmentId}:${hostFolderPath ?? cwd}`}
-                environmentId={environmentId}
-                cwd={hostFolderPath ?? cwd}
-                projectName={hostFolderPath ?? projectName}
-                hostFolder={hostFolderPath !== null}
-                selectedPath={
-                  hostFolderPath === null
-                    ? relativePath
-                    : trailChildOf(hostFolderPath, breadcrumbTrail ?? hostFolderPath)
-                }
-                selectedPathRevealId={revealRequestId}
-                onOpenFile={onOpenFile}
-                onOpenFilePreview={(path) => {
-                  setRenderMarkdownPreferred(true);
-                  onOpenFile(path);
-                }}
-                answersPanelFind={!previewPath}
-                workspaceMutationId={workspaceMutationId}
-                {...(previewPath
-                  ? {
-                      onRefreshSelectedFile: () => {
-                        if (!isDocument && !isPdf && !isMedia) file.refresh();
-                        setFileRefreshRevision((value) => value + 1);
-                      },
-                    }
-                  : {})}
-              />
+              {hostTreePath !== null ? (
+                <HostFilesPanel
+                  key={environmentId}
+                  environmentId={environmentId}
+                  workspaceMutationId={workspaceMutationId}
+                  onOpenFile={onOpenFile}
+                  onOpenRoot={(rootPath) =>
+                    useRightPanelStore.getState().openHostRoot(threadRef, rootPath)
+                  }
+                  openFile={{
+                    path: hostTreePath,
+                    revealId: revealRequestId,
+                    onRefresh: refreshSelectedFile,
+                  }}
+                />
+              ) : (
+                <FileBrowserPanel
+                  key={`${environmentId}:${hostFolderPath ?? cwd}`}
+                  environmentId={environmentId}
+                  cwd={hostFolderPath ?? cwd}
+                  projectName={hostFolderPath ?? projectName}
+                  hostFolder={hostFolderPath !== null}
+                  selectedPath={
+                    hostFolderPath === null
+                      ? relativePath
+                      : trailChildOf(hostFolderPath, breadcrumbTrail ?? hostFolderPath)
+                  }
+                  selectedPathRevealId={revealRequestId}
+                  onOpenFile={openFileFromTree}
+                  onOpenFilePreview={(path) => {
+                    setRenderMarkdownPreferred(true);
+                    openFileFromTree(path);
+                  }}
+                  answersPanelFind={!previewPath}
+                  workspaceMutationId={workspaceMutationId}
+                  {...(previewPath ? { onRefreshSelectedFile: refreshSelectedFile } : {})}
+                />
+              )}
             </div>
           </FileExplorerPane>
         ) : null}
@@ -2355,7 +2448,7 @@ function LargeFileActions(props: {
         {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
       </FileSurfaceAction>
       <FileSurfaceAction
-        label={saving ? gt`Preparing file…` : gt`Save file`}
+        label={saving ? gt`Preparing file…` : gt`Download file`}
         disabled={saving}
         onPress={() => {
           setSaving(true);

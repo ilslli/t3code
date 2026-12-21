@@ -1,8 +1,13 @@
 import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
 import { RightPanelSheet } from "../RightPanelSheet";
 import { RightPanelTabs, type RightPanelTabsProps } from "../RightPanelTabs";
+import { useHostFilesSurfaceOption } from "./hostFilesSurface";
 
-type ChatRightPanelProps = Omit<RightPanelTabsProps, "mode" | "inlineSize" | "maximized"> & {
+type ChatRightPanelProps = Omit<
+  RightPanelTabsProps,
+  "mode" | "inlineSize" | "maximized" | "hostFiles"
+> & {
+  readonly onAddHostFiles: () => void;
   readonly sheet: boolean;
   readonly maximized: boolean;
   readonly workspaceLayoutElement: HTMLElement | null;
@@ -25,14 +30,28 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     onCloseSheet,
     maximized,
     layoutControls,
+    onAddHostFiles,
     ...tabs
   } = props;
+  const hostFiles = useHostFilesSurfaceOption({
+    environmentId: tabs.environmentId,
+    projectOpen: tabs.filesAvailable,
+    onAdd: onAddHostFiles,
+  });
   const inlineSize = usePreviewPanelInlineSize({
     container: workspaceLayoutElement,
     widthStorageKey,
   });
   if (!sheet) {
-    return <RightPanelTabs {...tabs} mode="inline" maximized={maximized} inlineSize={inlineSize} />;
+    return (
+      <RightPanelTabs
+        {...tabs}
+        hostFiles={hostFiles}
+        mode="inline"
+        maximized={maximized}
+        inlineSize={inlineSize}
+      />
+    );
   }
   return (
     <RightPanelSheet
@@ -42,6 +61,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     >
       <RightPanelTabs
         {...tabs}
+        hostFiles={hostFiles}
         mode="sheet"
         inlineSize={inlineSize}
         layoutControls={layoutControls}

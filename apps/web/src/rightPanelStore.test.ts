@@ -3,6 +3,7 @@ import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
+import { openFileTab } from "./openFileTab";
 import {
   hostRightPanel,
   isPreviewFileSurface,
@@ -556,6 +557,107 @@ describe("rightPanelStore", () => {
     });
   });
 
+  it("keeps the root directory beside Files and the host files opened from it", async () => {
+    const store = useRightPanelStore.getState();
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    const ids = () => state().surfaces.map((surface) => surface.id);
+    store.open(refA, "files");
+    store.open(refA, "host-files");
+    store.open(refA, "host-files");
+    expect(ids()).toEqual(["files", "host-files"]);
+
+    openFileTab(refA, "/etc/hosts", "/repo", "preview", "host-files");
+    openFileTab(refA, "/etc/fstab", "/repo", "preview", "host-files");
+    expect(ids()).toEqual(["files", "host-files", "file:/etc/fstab"]);
+
+    // A file tab of the workspace brings its own tree, so it still takes the Files tab's place.
+    store.openFile(refA, "src/app.ts");
+    store.activateSurface(refA, "host-files");
+    openFileTab(refA, "/repo/src/app.ts", "/repo", "preview", "host-files");
+    expect(ids()).toEqual(["host-files", "file:/etc/fstab", "file:src/app.ts"]);
+    expect(state().activeSurfaceId).toBe("file:src/app.ts");
+    openFileTab(refA, "/repo-other/app.ts", "/repo");
+    expect(state().activeSurfaceId).toBe("file:/repo-other/app.ts");
+
+    await reloadRightPanelStore();
+    expect(ids()).toContain("host-files");
+    store.closeSurface(refA, "host-files");
+    expect(ids()).not.toContain("host-files");
+    store.open(refA, "host-files");
+    expect(state().activeSurfaceId).toBe("host-files");
+  });
+
+  it("remembers which host files were opened from the root directory", async () => {
+    const store = useRightPanelStore.getState();
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    const origins = () =>
+      state().surfaces.map((surface) => [
+        surface.id,
+        surface.kind === "file" ? surface.openedFrom : undefined,
+      ]);
+    store.open(refA, "host-files");
+    openFileTab(refA, "/etc/nginx/nginx.conf", "/repo", "preview", "host-files");
+    store.keepFile(refA, "/etc/nginx/nginx.conf");
+    openFileTab(refA, "/repo/src/app.ts", "/repo", "kept", "host-files");
+    store.openFile(refA, "/var/log/linked.log");
+    await reloadRightPanelStore();
+    expect(origins()).toEqual([
+      ["host-files", undefined],
+      ["file:/etc/nginx/nginx.conf", "host-files"],
+      ["file:src/app.ts", undefined],
+      ["file:/var/log/linked.log", undefined],
+    ]);
+
+    // Breadcrumbs stay in the root directory the file came from, up to the root itself.
+    store.closeSurface(refA, "host-files");
+    store.navigateFolder(refA, "file:/etc/nginx/nginx.conf", "/etc", "/etc/nginx/nginx.conf", true);
+    expect(origins()[1]).toEqual(["file:/etc", "host-files"]);
+    store.navigateFolder(refA, "file:/etc", null, "/etc/nginx/nginx.conf");
+    expect(origins().map(([id]) => id)).toEqual([
+      "file:/etc/nginx/nginx.conf",
+      "host-files",
+      "file:src/app.ts",
+      "file:/var/log/linked.log",
+    ]);
+    expect(state().activeSurfaceId).toBe("host-files");
+    store.navigateFolder(refA, "file:/var/log/linked.log", null, "/var/log/linked.log", true);
+    expect(origins().filter(([id]) => id === "host-files")).toHaveLength(1);
+    expect(state().activeSurfaceId).toBe("host-files");
+
+    // The last way a file was opened decides, so a chat link shows it as a link does.
+    store.openFile(refA, "/etc/nginx/nginx.conf");
+    expect(origins()[0]).toEqual(["file:/etc/nginx/nginx.conf", undefined]);
+  });
+
+  it("stays on the Windows drive it was left on until the drives are asked for", async () => {
+    const store = useRightPanelStore.getState();
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    const root = () => state().surfaces.find((surface) => surface.id === "host-files");
+    store.open(refA, "host-files");
+    store.openHostRoot(refA, "D:\\");
+    openFileTab(refA, "D:\\logs\\app.log", "C:\\repo", "kept", "host-files");
+    openFileTab(refA, "c:/Repo/src\\app.ts", "C:\\repo", "kept", "host-files");
+    expect(state().activeSurfaceId).toBe("file:src/app.ts");
+    await reloadRightPanelStore();
+    store.open(refA, "host-files");
+    expect(root()).toEqual({ id: "host-files", kind: "host-files", rootPath: "D:\\" });
+
+    const trail = "D:\\logs\\app.log";
+    store.navigateFolder(refA, `file:${trail}`, "D:\\", trail, true);
+    expect(state().activeSurfaceId).toBe("file:D:\\");
+    store.navigateFolder(refA, "file:D:\\", null, trail);
+    expect(state().activeSurfaceId).toBe("host-files");
+    expect(root()).toEqual({ id: "host-files", kind: "host-files" });
+
+    store.closeSurface(refA, "host-files");
+    store.openHostRoot(refA, "C:\\");
+    expect(root()).toMatchObject({ rootPath: "C:\\" });
+    expect(state().activeSurfaceId).toBe("host-files");
+  });
+
   it("reuses a file preview while preserving files opened permanently", () => {
     const store = useRightPanelStore.getState();
     const state = () =>
@@ -850,6 +952,40 @@ describe("rightPanelStore", () => {
     store.reconcileBrowserSurfaces(refB, []);
     unsubscribe();
     expect(writes).toBe(0);
+  });
+
+  it("gives one host file one tab, and a workspace file its Files tab", () => {
+    const store = useRightPanelStore.getState();
+    const tabs = () => {
+      const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+      return { active: panel.activeSurfaceId, ids: panel.surfaces.map((surface) => surface.id) };
+    };
+    openFileTab(refA, "C:\\logs\\app.log", "D:\\repo", "preview");
+    openFileTab(refA, "c:/Logs/app.log", "D:\\repo", "preview");
+    expect(tabs()).toEqual({
+      active: "file:C:\\logs\\app.log",
+      ids: ["file:C:\\logs\\app.log"],
+    });
+    store.keepFile(refA, "c:/logs/app.log");
+    openFileTab(refA, "D:\\worktree\\src\\a.ts", "D:\\repo");
+    openFileTab(refA, "src/b.ts", "D:\\repo");
+    openFileTab(refA, "d:/worktree/src/b.ts", "D:\\repo");
+
+    store.reconcileFileSurfaces(refA, true, "D:\\worktree");
+    expect(tabs()).toEqual({
+      active: "file:src/b.ts",
+      ids: ["file:C:\\logs\\app.log", "file:src/a.ts", "file:src/b.ts"],
+    });
+
+    store.openFile(refA, "/c/logs/linked.ts", 42);
+    store.showWorkspaceFile(refA, "/c/logs/linked.ts", "src/a.ts");
+    expect(tabs(), "the server found a workspace file behind the path").toEqual({
+      active: "file:src/a.ts",
+      ids: ["file:C:\\logs\\app.log", "file:src/a.ts", "file:src/b.ts"],
+    });
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA),
+    ).toMatchObject({ relativePath: "src/a.ts", revealLine: 42 });
   });
 
   it("skips the store write when file reconciliation changes nothing", () => {
