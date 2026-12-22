@@ -573,7 +573,11 @@ export function deriveComposerQuotaRingItems(
     const baseLabel = baseLabels[index]!;
     let shortLabel = baseLabel;
     if ((labelCounts.get(baseLabel) ?? 0) > 1) {
-      const suffix = window.label.split("·").at(1)?.trim();
+      // Claude's per-model weekly ids start with `seven_day_`; newer servers label them
+      // by model name alone ("Fable"), older ones as "Weekly · Fable".
+      const suffix = window.id.startsWith("seven_day_")
+        ? window.label.split("·").at(-1)?.trim()
+        : window.label.split("·").at(1)?.trim();
       if (suffix) {
         shortLabel = `${baseLabel} ${suffix}`;
       }

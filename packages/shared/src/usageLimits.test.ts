@@ -1468,6 +1468,13 @@ describe("resolveProviderModelUsageWindows", () => {
           windowDurationMins: 300,
           resetsAt: "2026-09-03T16:00:00.000Z",
         },
+        // A seat plan's credit cap does not block while plan windows remain, yet stays shown.
+        {
+          id: "individual",
+          kind: "monthly",
+          label: "Monthly credit limit",
+          usedPercent: 50,
+        },
       ],
     },
   });
@@ -1529,7 +1536,7 @@ describe("resolveProviderModelUsageWindows", () => {
       sources: [],
       now,
     });
-    expect(codexWindows.map((entry) => entry.id)).toEqual(["primary", "secondary"]);
+    expect(codexWindows.map((entry) => entry.id)).toEqual(["primary", "secondary", "individual"]);
   });
 
   it("returns an empty list when provider limits are unavailable, missing, or need access", () => {

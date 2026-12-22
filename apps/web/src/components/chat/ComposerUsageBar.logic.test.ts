@@ -494,6 +494,31 @@ describe("deriveComposerQuotaRingItems", () => {
     ]);
   });
 
+  it("names Claude's per-model weekly allowance when the server labels it by model alone", () => {
+    const windows: ServerProviderUsageWindow[] = [
+      {
+        id: "seven_day",
+        kind: "weekly",
+        label: "Weekly",
+        usedPercent: 40,
+        windowDurationMins: 10_080,
+      },
+      {
+        id: "seven_day_fable",
+        kind: "weekly",
+        label: "Fable",
+        usedPercent: 60,
+        windowDurationMins: 10_080,
+      },
+    ];
+
+    const items = deriveComposerQuotaRingItems(windows, mSource);
+    expect(items.map(({ id, shortLabel }) => ({ id, shortLabel }))).toEqual([
+      { id: "seven_day", shortLabel: "7d" },
+      { id: "seven_day_fable", shortLabel: "7d Fable" },
+    ]);
+  });
+
   it("classifies quota ring tones from unrounded remaining percentage while rounding displayed text", () => {
     const windows: ServerProviderUsageWindow[] = [
       {
