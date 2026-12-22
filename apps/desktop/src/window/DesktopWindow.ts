@@ -332,20 +332,6 @@ function isRetryableDevelopmentRendererLoadFailure(input: {
   );
 }
 
-function concealPendingQuitWindow(
-  window: Pick<
-    Electron.BrowserWindow,
-    "isDestroyed" | "isFullScreen" | "setFullScreen" | "setOpacity"
-  >,
-): void {
-  if (window.isDestroyed()) return;
-  if (window.isFullScreen()) {
-    window.setFullScreen(false);
-  }
-  // Linux lacks Electron window opacity; release-gated quits remain visible there.
-  window.setOpacity(0);
-}
-
 function getWindowTitleBarOptions(
   shouldUseDarkColors: boolean,
   platform: NodeJS.Platform,
@@ -897,9 +883,9 @@ export const make = Effect.gen(function* () {
       },
       // Hold focus until shortcut release so remaining repeats cannot reach the next app.
       concealWindow: () => {
-        concealPendingQuitWindow(window);
+        unsavedChanges.concealPendingQuitWindow(window);
         for (const popout of threadPopouts.values()) {
-          concealPendingQuitWindow(popout);
+          unsavedChanges.concealPendingQuitWindow(popout);
         }
       },
       quit: () => {

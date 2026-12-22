@@ -28,6 +28,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopUserData from "./DesktopUserData.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopState from "./DesktopState.ts";
+import * as DesktopUnsavedChanges from "./DesktopUnsavedChanges.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
 
 declare const __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: string | undefined;
@@ -75,6 +76,7 @@ export class DesktopClerk extends Context.Service<
       | ElectronDialog.ElectronDialog
       | ElectronWindow.ElectronWindow
       | DesktopState.DesktopState
+      | DesktopUnsavedChanges.DesktopUnsavedChanges
       | DesktopWebLinks.DesktopWebLinks
       | Scope.Scope
     >;
@@ -202,6 +204,7 @@ export const make = Effect.gen(function* () {
       const electronWindow = yield* ElectronWindow.ElectronWindow;
       const webLinks = yield* DesktopWebLinks.DesktopWebLinks;
       const { quitClosedWindows } = yield* DesktopState.DesktopState;
+      const unsavedChanges = yield* DesktopUnsavedChanges.DesktopUnsavedChanges;
       const context = yield* Effect.context<ElectronWindow.ElectronWindow>();
       const runPromise = Effect.runPromiseWith(context);
       let channelSwitchPromptOpen = false;
@@ -247,6 +250,7 @@ export const make = Effect.gen(function* () {
                 m(msg("Check that the app is still installed and you have permission to open it.")),
               );
             }
+            if (!(yield* unsavedChanges.confirmQuit)) return;
             switching = true;
             yield* options.relaunch(
               `switch channel to ${requestedApp}`,

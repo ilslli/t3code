@@ -45,6 +45,7 @@ import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopClerk from "./DesktopClerk.ts";
 import * as DesktopState from "./DesktopState.ts";
+import * as DesktopUnsavedChanges from "./DesktopUnsavedChanges.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopPreReadyFileSystem from "./DesktopPreReadyFileSystem.ts";
@@ -219,6 +220,7 @@ describe("DesktopClerk", () => {
         Effect.scoped,
         Effect.provide(layerDesktopClerk(true, [], "darwin", undefined, undefined, listeners)),
         Effect.provideService(ElectronApp.ElectronApp, electronApp),
+        Effect.provide(DesktopUnsavedChanges.layer),
         Effect.provideService(ElectronDialog.ElectronDialog, ignoreDialog),
         Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),
         Effect.provide(DesktopState.layer),
@@ -272,6 +274,7 @@ describe("DesktopClerk", () => {
       Effect.scoped,
       Effect.provide(layerDesktopClerk(true, [], "darwin", undefined, undefined, listeners)),
       Effect.provideService(ElectronApp.ElectronApp, electronApp),
+      Effect.provide(DesktopUnsavedChanges.layer),
       Effect.provideService(ElectronDialog.ElectronDialog, ignoreDialog),
       Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),
       Effect.provide(DesktopState.layer),
@@ -312,6 +315,7 @@ describe("DesktopClerk", () => {
       Effect.scoped,
       Effect.provide(layerDesktopClerk(true, [], "darwin", undefined, undefined, listeners)),
       Effect.provideService(ElectronApp.ElectronApp, electronApp),
+      Effect.provide(DesktopUnsavedChanges.layer),
       Effect.provideService(ElectronDialog.ElectronDialog, ignoreDialog),
       Effect.provideService(
         ElectronWindow.ElectronWindow,
@@ -365,13 +369,15 @@ describe("DesktopClerk", () => {
     storageMock.mockReturnValue(storageAdapter);
     createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
     const listeners = new Map<string, (...args: unknown[]) => void>();
-    const mainWindow = { id: 1 };
+    const mainWindow = { id: 1, setOpacity: vi.fn() };
+    const stayed = Promise.withResolvers<void>();
     const relaunched = Promise.withResolvers<string>();
     const relaunch = vi.fn((_reason: string, execPath: string) =>
       Effect.sync(() => relaunched.resolve(execPath)),
     );
     const messages: Array<[Electron.MessageBoxOptions, unknown]> = [];
-    const responses = [1, 0, 0];
+    const switchAnswers = [1, 0, 0, 0];
+    const unsavedAnswers = [1, 0];
     const errorShown = Promise.withResolvers<void>();
     const electronApp = {
       whenReady: Effect.void,
@@ -382,11 +388,17 @@ describe("DesktopClerk", () => {
       showMessageBox: (options: Electron.MessageBoxOptions, owner?: unknown) =>
         Effect.sync(() => {
           messages.push([options, owner]);
-          return { response: responses.shift() ?? 1, checkboxChecked: false };
+          if (options.buttons?.[1] === "Stay") {
+            const response = unsavedAnswers.shift() ?? 1;
+            if (response === 1) stayed.resolve();
+            return { response, checkboxChecked: false };
+          }
+          return { response: switchAnswers.shift() ?? 1, checkboxChecked: false };
         }),
       showErrorBox: () => Effect.sync(() => errorShown.resolve()),
     } as unknown as ElectronDialog.ElectronDialog["Service"];
     const electronWindow = {
+      main: Effect.succeedSome(mainWindow),
       currentMainOrFirst: Effect.succeedSome(mainWindow),
       reveal: () => Effect.void,
     } as unknown as ElectronWindow.ElectronWindow["Service"];
@@ -401,6 +413,7 @@ describe("DesktopClerk", () => {
         [{ stageLabel: "Beta", execPath: "/opt/T3-Beta.AppImage" }],
       ]);
       yield* clerk.configure({ relaunch });
+      yield* (yield* DesktopUnsavedChanges.DesktopUnsavedChanges).report(true);
 
       // Clerk OAuth callbacks on the app scheme never trigger a channel-switch prompt.
       listeners.get("second-instance")!(
@@ -422,14 +435,23 @@ describe("DesktopClerk", () => {
       yield* Effect.promise(() => errorShown.promise);
       yield* Effect.yieldNow;
       assert.equal(relaunch.mock.calls.length, 0);
+      assert.lengthOf(messages, 2);
       NodeFS.writeFileSync(nightly.execPath, "", { mode: 0o755 });
+
+      // Stay cancels a valid switch without blocking another attempt.
+      listeners.get("second-instance")!({}, ["nightly"], "/tmp", nightly);
+      yield* Effect.promise(() => Promise.race([stayed.promise, relaunched.promise]));
+      assert.equal(relaunch.mock.calls.length, 0);
+      assert.deepEqual(unsavedAnswers, [0]);
 
       // Confirm relaunches into the requested channel and keeps the guard set while shutting down.
       listeners.get("second-instance")!({}, ["nightly"], "/tmp", nightly);
       assert.equal(yield* Effect.promise(() => relaunched.promise), nightly.execPath);
       listeners.get("second-instance")!({}, ["nightly"], "/tmp", nightly);
       yield* Effect.yieldNow;
-      assert.equal(messages.length, 3);
+      assert.equal(messages.length, 6);
+      assert.isEmpty(unsavedAnswers);
+      assert.equal(relaunch.mock.calls.length, 1);
       const [prompt, owner] = messages[0]!;
       assert.deepInclude(prompt, { defaultId: 1, cancelId: 1 });
       assert.equal(owner, mainWindow);
@@ -449,6 +471,7 @@ describe("DesktopClerk", () => {
       ),
       Effect.provideService(HostProcess.Environment, { APPIMAGE: "/opt/T3-Beta.AppImage" }),
       Effect.provideService(ElectronApp.ElectronApp, electronApp),
+      Effect.provide(DesktopUnsavedChanges.layer),
       Effect.provideService(ElectronDialog.ElectronDialog, electronDialog),
       Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),
       Effect.provide(DesktopState.layer),
@@ -498,6 +521,7 @@ it.effect(
       Effect.scoped,
       Effect.provide(layerDesktopClerk(true, [], "darwin", undefined, undefined, listeners)),
       Effect.provideService(ElectronApp.ElectronApp, electronApp),
+      Effect.provide(DesktopUnsavedChanges.layer),
       Effect.provideService(ElectronDialog.ElectronDialog, ignoreDialog),
       Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),
       Effect.provide(DesktopState.layer),
@@ -584,6 +608,7 @@ it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
         Effect.provide(layerDesktopClerk(true, [], "darwin", undefined, shell, listeners)),
         Effect.provideService(HostProcess.Arguments, entry === "startup" ? ["t3", link] : ["t3"]),
         Effect.provideService(ElectronApp.ElectronApp, electronApp),
+        Effect.provide(DesktopUnsavedChanges.layer),
         Effect.provideService(ElectronDialog.ElectronDialog, ignoreDialog),
         Effect.provideService(
           ElectronWindow.ElectronWindow,
@@ -637,6 +662,7 @@ it.effect("hands web and app links to the renderer and leaves other links alone"
       Effect.provide(layerDesktopClerk(true, [], "darwin", undefined, undefined, listeners)),
       Effect.provideService(HostProcess.Arguments, ["t3"]),
       Effect.provideService(ElectronApp.ElectronApp, electronApp),
+      Effect.provide(DesktopUnsavedChanges.layer),
       Effect.provideService(ElectronDialog.ElectronDialog, ignoreDialog),
       Effect.provideService(
         ElectronWindow.ElectronWindow,

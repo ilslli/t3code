@@ -115,6 +115,7 @@ function layerDesktopWindow(
 
 function layerUnsavedChanges(confirmQuit: Effect.Effect<boolean> = Effect.succeed(true)) {
   return Layer.succeed(DesktopUnsavedChanges.DesktopUnsavedChanges, {
+    concealPendingQuitWindow: () => {},
     report: () => Effect.void,
     confirmQuit,
     guardUnload: () => Effect.void,

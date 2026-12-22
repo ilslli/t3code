@@ -120,6 +120,7 @@ function makeFakeBrowserWindow() {
     close: vi.fn(),
     focus: vi.fn(),
     getBackgroundColor: vi.fn(() => "#000000"),
+    getOpacity: vi.fn(() => 1),
     getBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
     getNormalBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
     isDestroyed: vi.fn(() => false),
@@ -1124,12 +1125,19 @@ describe("DesktopWindow", () => {
       }),
   );
 
-  it.effect("conceals pop-out windows with the main window during hold-to-quit", () =>
+  it.effect("restores the main window and thread pop-outs when staying after hold-to-quit", () =>
     Effect.gen(function* () {
       vi.useFakeTimers();
       const fakeWindow = makeFakeBrowserWindow();
       const popout = makeFakeBrowserWindow();
+      const other = makeFakeBrowserWindow();
+      const answers = [1];
+      let opacityAtReveal: number | undefined;
       const layer = layerTest({
+        unsavedChangesAnswers: answers,
+        onReveal: () => {
+          opacityAtReveal = fakeWindow.setOpacity.mock.lastCall?.[0];
+        },
         window: fakeWindow.window,
         createCount: yield* Ref.make(0),
         mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
@@ -1144,6 +1152,11 @@ describe("DesktopWindow", () => {
           return yield* Effect.die("did-create-window listener was not registered");
         }
         didCreateWindow(popout.window, { frameName: "t3-thread-popout:1" });
+        didCreateWindow(other.window, { frameName: "t3-thread-popout:2" });
+        fakeWindow.isFullScreen.mockReturnValue(true);
+        popout.isFullScreen.mockReturnValue(true);
+        const unsavedChanges = yield* DesktopUnsavedChanges.DesktopUnsavedChanges;
+        yield* unsavedChanges.report(true);
 
         const popoutBeforeInput = popout.webContentsListeners.get("before-input-event");
         if (!popoutBeforeInput) {
@@ -1173,6 +1186,17 @@ describe("DesktopWindow", () => {
 
         assert.deepEqual(fakeWindow.setOpacity.mock.calls, [[0]]);
         assert.deepEqual(popout.setOpacity.mock.calls, [[0]]);
+        assert.deepEqual(other.setOpacity.mock.calls, [[0]]);
+
+        assert.isFalse(yield* unsavedChanges.confirmQuit);
+        assert.deepEqual(answers, []);
+        assert.equal(opacityAtReveal, 1);
+        for (const concealed of [fakeWindow, popout, other]) {
+          assert.deepEqual(concealed.setOpacity.mock.lastCall, [1]);
+        }
+        assert.deepEqual(fakeWindow.setFullScreen.mock.calls, [[false], [true]]);
+        assert.deepEqual(popout.setFullScreen.mock.calls, [[false], [true]]);
+        assert.isEmpty(other.setFullScreen.mock.calls);
       }).pipe(Effect.provide(layer), Effect.ensuring(Effect.sync(() => vi.useRealTimers())));
     }),
   );

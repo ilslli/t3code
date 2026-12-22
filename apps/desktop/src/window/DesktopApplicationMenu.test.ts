@@ -67,23 +67,32 @@ const layerElectronApp = Layer.succeed(ElectronApp.ElectronApp, {
 
 interface MenuServices {
   readonly checkResult?: DesktopUpdateCheckResult;
+  readonly updateResponse?: number;
+  readonly confirmQuit?: Effect.Effect<boolean>;
+  readonly installed?: Array<string | undefined>;
   readonly shownMessageBox?: Deferred.Deferred<Electron.MessageBoxOptions>;
 }
 
-const layerElectronDialog = ({ shownMessageBox }: MenuServices) =>
+const layerElectronDialog = ({ shownMessageBox, updateResponse }: MenuServices) =>
   Layer.succeed(ElectronDialog.ElectronDialog, {
     pickFolder: () => Effect.succeedNone,
     pickFiles: () => Effect.succeed([]),
     showMessageBox: (options) =>
       (shownMessageBox ? Deferred.succeed(shownMessageBox, options) : Effect.void).pipe(
-        Effect.as({ response: options.cancelId ?? 0, checkboxChecked: false }),
+        Effect.as({ response: updateResponse ?? options.cancelId ?? 0, checkboxChecked: false }),
       ),
     showMessageBoxSync: (options) => Effect.succeed(options.cancelId ?? 0),
     showErrorBox: () => Effect.void,
   } satisfies ElectronDialog.ElectronDialog["Service"]);
 
-const layerDesktopUpdates = ({ checkResult }: MenuServices) =>
-  Layer.succeed(DesktopUpdates.DesktopUpdates, {
+const layerDesktopUpdates = ({ checkResult, installed }: MenuServices) => {
+  const install = (version?: string) =>
+    Effect.sync(() => {
+      if (!checkResult || !installed) throw new Error("unexpected install");
+      installed.push(version);
+      return { accepted: true, completed: true, failed: false, state: checkResult.state };
+    });
+  return Layer.succeed(DesktopUpdates.DesktopUpdates, {
     getState: Effect.die("unexpected getState"),
     isActionActive: Effect.succeed(false),
     isInstallActive: Effect.succeed(false),
@@ -94,9 +103,10 @@ const layerDesktopUpdates = ({ checkResult }: MenuServices) =>
     setChannel: () => Effect.die("unexpected setChannel"),
     check: () => (checkResult ? Effect.succeed(checkResult) : Effect.die("unexpected check")),
     download: Effect.die("unexpected download"),
-    install: Effect.die("unexpected install"),
-    installPrepared: () => Effect.die("unexpected installPrepared"),
+    install: install(),
+    installPrepared: install,
   } satisfies DesktopUpdates.DesktopUpdates["Service"]);
+};
 
 const layerDesktopWindow = (selectedAction: Deferred.Deferred<string>) =>
   Layer.succeed(DesktopWindow.DesktopWindow, {
@@ -173,8 +183,9 @@ const configureMenu = (
         Layer.provideMerge(layerDesktopUpdates(services)),
         Layer.provideMerge(
           Layer.succeed(DesktopUnsavedChanges.DesktopUnsavedChanges, {
+            concealPendingQuitWindow: () => {},
             report: () => Effect.void,
-            confirmQuit: Effect.succeed(true),
+            confirmQuit: services.confirmQuit ?? Effect.succeed(true),
             guardUnload: () => Effect.void,
           }),
         ),
@@ -189,7 +200,10 @@ const configureMenu = (
     ),
   );
 
-const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>) =>
+const checkForUpdatesFromMacMenu = (
+  state: Partial<DesktopUpdateState>,
+  services: MenuServices = {},
+) =>
   Effect.gen(function* () {
     const applicationMenuTemplate =
       yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
@@ -199,6 +213,7 @@ const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>) =>
       applicationMenuTemplate,
       { platform: "darwin" },
       {
+        ...services,
         checkResult: {
           checked: true,
           state: {
@@ -429,6 +444,26 @@ describe("DesktopApplicationMenu", () => {
           platform,
         );
       }
+    }),
+  );
+
+  it.effect("asks about unsaved changes only after Restart and installs only on Leave", () =>
+    Effect.gen(function* () {
+      const state = { status: "downloaded", downloadedVersion: "0.1.7" } as const;
+      const installed: Array<string | undefined> = [];
+      const answers = [false, true];
+      const confirmQuit = Effect.sync(() => answers.shift() ?? false);
+      yield* checkForUpdatesFromMacMenu(state, { updateResponse: 1, confirmQuit, installed });
+      assert.deepEqual(answers, [false, true]);
+      assert.isEmpty(installed);
+
+      yield* checkForUpdatesFromMacMenu(state, { updateResponse: 0, confirmQuit, installed });
+      assert.deepEqual(answers, [true]);
+      assert.isEmpty(installed);
+
+      yield* checkForUpdatesFromMacMenu(state, { updateResponse: 0, confirmQuit, installed });
+      assert.isEmpty(answers);
+      assert.deepEqual(installed, ["0.1.7"]);
     }),
   );
 
