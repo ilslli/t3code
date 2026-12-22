@@ -3,9 +3,10 @@ import type {
   ProviderThreadSessionMetrics,
 } from "@t3tools/client-runtime/state/context-window";
 import type { ServerProviderUsageWindow } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import {
   deriveComposerContextBarView,
   deriveComposerContextTone,
@@ -185,6 +186,7 @@ describe("deriveComposerContextTooltipView", () => {
       averageCacheHitRate: 0.8,
       sessionMetrics: sessionMetrics(),
       nowMs: Date.parse("2026-12-03T05:01:18.000Z"),
+      resolve: mSource,
       locale: "en",
     });
 
@@ -279,6 +281,7 @@ describe("deriveComposerContextTooltipView", () => {
         cost: null,
       }),
       nowMs: Date.parse("2026-12-03T05:01:18.000Z"),
+      resolve: mSource,
       locale: "en",
     });
 
@@ -323,6 +326,7 @@ describe("deriveComposerContextTooltipView", () => {
         cost: { amount: 0.0042, currency: "USD" },
       }),
       nowMs: Date.parse("2026-12-03T05:01:00.000Z"),
+      resolve: mSource,
       locale: "en",
     });
 
@@ -345,7 +349,8 @@ describe("deriveComposerContextTooltipView", () => {
   });
 
   it("resolves output speed through the provided message resolver", () => {
-    const taggedResolve = ((message, values) => `[loc:${m(message, values)}]`) as MessageResolver;
+    const taggedResolve = ((message, values) =>
+      `[loc:${mSource(message, values)}]`) as MessageResolver;
     expect(formatOutputSpeed(75, taggedResolve)).toBe("[loc:75 tok/s]");
 
     const view = deriveComposerContextTooltipView({
@@ -371,6 +376,7 @@ describe("deriveComposerContextTooltipView", () => {
       contextWindow: fractional,
       averageCacheHitRate: null,
       nowMs: Date.parse("2026-12-03T05:01:00.000Z"),
+      resolve: mSource,
       locale: "en",
     });
     expect(bar.usedPercent).toBe(50);
@@ -381,22 +387,22 @@ describe("deriveComposerContextTooltipView", () => {
 
 describe("duration formatting helpers", () => {
   it("formats elapsed durations across sub-10s, seconds, minutes, and hours", () => {
-    expect(formatElapsedDuration(4_500)).toBe("4.5s");
-    expect(formatElapsedDuration(45_000)).toBe("45s");
-    expect(formatElapsedDuration(120_000)).toBe("2m");
-    expect(formatElapsedDuration(125_000)).toBe("2m 5s");
-    expect(formatElapsedDuration(3_600_000)).toBe("1h");
-    expect(formatElapsedDuration(5_400_000)).toBe("1h 30m");
+    expect(formatElapsedDuration(4_500, mSource)).toBe("4.5s");
+    expect(formatElapsedDuration(45_000, mSource)).toBe("45s");
+    expect(formatElapsedDuration(120_000, mSource)).toBe("2m");
+    expect(formatElapsedDuration(125_000, mSource)).toBe("2m 5s");
+    expect(formatElapsedDuration(3_600_000, mSource)).toBe("1h");
+    expect(formatElapsedDuration(5_400_000, mSource)).toBe("1h 30m");
   });
 
   it("formats cache countdown across expired, seconds, minutes, and hours", () => {
     const nowMs = Date.parse("2026-12-03T05:00:00.000Z");
-    expect(formatCacheCountdown("2026-12-03T05:00:00.000Z", nowMs)).toBe("Expired");
-    expect(formatCacheCountdown("2026-12-03T05:00:30.000Z", nowMs)).toBe("30s");
-    expect(formatCacheCountdown("2026-12-03T05:04:00.000Z", nowMs)).toBe("4m");
-    expect(formatCacheCountdown("2026-12-03T05:04:12.000Z", nowMs)).toBe("4m 12s");
-    expect(formatCacheCountdown("2026-12-03T07:00:00.000Z", nowMs)).toBe("2h");
-    expect(formatCacheCountdown("2026-12-03T07:15:00.000Z", nowMs)).toBe("2h 15m");
+    expect(formatCacheCountdown("2026-12-03T05:00:00.000Z", nowMs, mSource)).toBe("Expired");
+    expect(formatCacheCountdown("2026-12-03T05:00:30.000Z", nowMs, mSource)).toBe("30s");
+    expect(formatCacheCountdown("2026-12-03T05:04:00.000Z", nowMs, mSource)).toBe("4m");
+    expect(formatCacheCountdown("2026-12-03T05:04:12.000Z", nowMs, mSource)).toBe("4m 12s");
+    expect(formatCacheCountdown("2026-12-03T07:00:00.000Z", nowMs, mSource)).toBe("2h");
+    expect(formatCacheCountdown("2026-12-03T07:15:00.000Z", nowMs, mSource)).toBe("2h 15m");
   });
 });
 
@@ -440,7 +446,7 @@ describe("formatShortQuotaWindowLabel", () => {
     [{ id: "monthly_spend", kind: "monthly" as const, label: "Monthly spend" }, "30d"],
     [{ id: "custom_other", kind: "other" as const, label: "Credits" }, "Credits"],
   ])("formats %j as %s", (window, expected) => {
-    expect(formatShortQuotaWindowLabel(window)).toBe(expected);
+    expect(formatShortQuotaWindowLabel(window, mSource)).toBe(expected);
   });
 });
 
@@ -473,7 +479,7 @@ describe("deriveComposerQuotaRingItems", () => {
       },
     ];
 
-    const items = deriveComposerQuotaRingItems(windows);
+    const items = deriveComposerQuotaRingItems(windows, mSource);
     expect(
       items.map(({ id, shortLabel, remainingPercent, tone }) => ({
         id,
@@ -520,7 +526,7 @@ describe("deriveComposerQuotaRingItems", () => {
       },
     ];
 
-    const items = deriveComposerQuotaRingItems(windows);
+    const items = deriveComposerQuotaRingItems(windows, mSource);
     expect(items.map(({ id, remainingPercent, tone }) => ({ id, remainingPercent, tone }))).toEqual(
       [
         { id: "just-above-warning", remainingPercent: 20, tone: "healthy" },
@@ -549,7 +555,7 @@ describe("deriveComposerQuotaRingItems", () => {
       },
     ];
 
-    const items = deriveComposerQuotaRingItems(windows);
+    const items = deriveComposerQuotaRingItems(windows, mSource);
     expect(items.map(({ id, shortLabel }) => ({ id, shortLabel }))).toEqual([
       { id: "weekly_pro", shortLabel: "7d Pro" },
       { id: "weekly_flash", shortLabel: "7d Flash" },
@@ -557,7 +563,8 @@ describe("deriveComposerQuotaRingItems", () => {
   });
 
   it("resolves compact quota window labels through the provided message resolver", () => {
-    const taggedResolve = ((message, values) => `[loc:${m(message, values)}]`) as MessageResolver;
+    const taggedResolve = ((message, values) =>
+      `[loc:${mSource(message, values)}]`) as MessageResolver;
     const windows: ServerProviderUsageWindow[] = [
       {
         id: "five_hour",
@@ -597,6 +604,7 @@ describe("deriveComposerQuotaTooltipView", () => {
       },
       nowMs,
       timestampFormat: "24-hour",
+      resolve: mSource,
     });
 
     expect(view.label).toBe("Gemini · 5 hours");
@@ -619,6 +627,7 @@ describe("deriveComposerQuotaTooltipView", () => {
       },
       nowMs,
       timestampFormat: "24-hour",
+      resolve: mSource,
     });
     expect(unactivated.label).toBe("Claude and GPT · 5 hours");
     expect(unactivated.remainingLabel).toBe("100% left");
@@ -635,6 +644,7 @@ describe("deriveComposerQuotaTooltipView", () => {
       },
       nowMs,
       timestampFormat: "24-hour",
+      resolve: mSource,
     });
     expect(expired.resetLine).toBeNull();
   });
@@ -651,6 +661,7 @@ describe("deriveComposerQuotaTooltipView", () => {
       },
       nowMs,
       timestampFormat: "24-hour",
+      resolve: mSource,
     });
     expect(momentary.resetLine).toContain("Resets momentarily");
     expect(momentary.resetLine).toContain("·");

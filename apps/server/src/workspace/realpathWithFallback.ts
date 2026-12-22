@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
 import { isWindowsDrivePath } from "@t3tools/shared/path";
+import * as Context from "effect/Context";
 
 /**
  * Windows' native realpath fails on some drives whose files open fine: with UNKNOWN on FUSE drives
@@ -18,3 +19,10 @@ export const realpathWithFallback = (target: string): Promise<string> =>
       NodeFS.realpath(target, (cause, resolved) => (cause ? reject(cause) : resolve(resolved))),
     );
   });
+
+export const Realpath = Context.Reference<(target: string) => Promise<string>>(
+  "t3/workspace/WorkspaceFileSystem/Realpath",
+  {
+    defaultValue: () => realpathWithFallback,
+  },
+);
