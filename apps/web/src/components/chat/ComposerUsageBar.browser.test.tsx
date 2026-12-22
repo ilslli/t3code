@@ -640,13 +640,14 @@ describe("useComposerQuotaWindows", () => {
     // The first render reads the clock and arms the reset deadlines.
     using _timers = fakeTimers({ now: Date.parse("2026-09-03T12:00:00.000Z") });
     // A bare hook probe; nothing here navigates.
-    await using screen = await render(<QuotaProbe />, { router: false });
-    expect(screen.container.textContent).toBe("2026-09-03T13:00:00.000Z");
+    await using _screen = await render(<QuotaProbe />, { router: false });
+    const resetsAt = page.getByRole("status");
+    await expect.element(resetsAt).toHaveTextContent("2026-09-03T13:00:00.000Z");
 
     await act(() => vi.advanceTimersByTime(60 * 60_000 - 1));
-    expect(screen.container.textContent).toBe("2026-09-03T13:00:00.000Z");
+    await expect.element(resetsAt).toHaveTextContent("2026-09-03T13:00:00.000Z");
 
     await act(() => vi.advanceTimersByTime(1));
-    expect(screen.container.textContent).toBe("2026-09-03T15:00:00.000Z");
+    await expect.element(resetsAt).toHaveTextContent("2026-09-03T15:00:00.000Z");
   });
 });

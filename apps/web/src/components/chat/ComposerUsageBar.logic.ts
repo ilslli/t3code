@@ -5,7 +5,7 @@ import type {
 import type { ServerProviderUsageWindow } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { formatCount, formatTokens } from "@t3tools/shared/usageFormat";
-import { remainingPercent } from "@t3tools/shared/usageLimits";
+import { remainingPercent, windowLimitsModel } from "@t3tools/shared/usageLimits";
 import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-react";
 
@@ -573,11 +573,13 @@ export function deriveComposerQuotaRingItems(
     const baseLabel = baseLabels[index]!;
     let shortLabel = baseLabel;
     if ((labelCounts.get(baseLabel) ?? 0) > 1) {
-      // Claude's per-model weekly ids start with `seven_day_`; newer servers label them
-      // by model name alone ("Fable"), older ones as "Weekly · Fable".
-      const suffix = window.id.startsWith("seven_day_")
-        ? window.label.split("·").at(-1)?.trim()
-        : window.label.split("·").at(1)?.trim();
+      // Only a model-scoped window spares an unknown model. Newer servers label it by
+      // model name alone ("Fable"), older ones as "Weekly · Fable".
+      const modelScoped = !windowLimitsModel(window, null);
+      const suffix = window.label
+        .split("·")
+        .at(modelScoped ? -1 : 1)
+        ?.trim();
       if (suffix) {
         shortLabel = `${baseLabel} ${suffix}`;
       }

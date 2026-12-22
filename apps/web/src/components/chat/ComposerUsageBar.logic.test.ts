@@ -477,6 +477,13 @@ describe("deriveComposerQuotaRingItems", () => {
         windowDurationMins: 10_080,
         resetsAt: "2026-12-08T08:00:00.000Z",
       },
+      {
+        id: "seven_day_fable",
+        kind: "weekly",
+        label: "Fable",
+        usedPercent: 60,
+        windowDurationMins: 10_080,
+      },
     ];
 
     const items = deriveComposerQuotaRingItems(windows, mSource);
@@ -491,31 +498,7 @@ describe("deriveComposerQuotaRingItems", () => {
       { id: "five_hour", shortLabel: "5h", remainingPercent: 98, tone: "healthy" },
       { id: "seven_day", shortLabel: "7d", remainingPercent: 20, tone: "warning" },
       { id: "seven_day_sonnet", shortLabel: "7d Sonnet", remainingPercent: 10, tone: "error" },
-    ]);
-  });
-
-  it("names Claude's per-model weekly allowance when the server labels it by model alone", () => {
-    const windows: ServerProviderUsageWindow[] = [
-      {
-        id: "seven_day",
-        kind: "weekly",
-        label: "Weekly",
-        usedPercent: 40,
-        windowDurationMins: 10_080,
-      },
-      {
-        id: "seven_day_fable",
-        kind: "weekly",
-        label: "Fable",
-        usedPercent: 60,
-        windowDurationMins: 10_080,
-      },
-    ];
-
-    const items = deriveComposerQuotaRingItems(windows, mSource);
-    expect(items.map(({ id, shortLabel }) => ({ id, shortLabel }))).toEqual([
-      { id: "seven_day", shortLabel: "7d" },
-      { id: "seven_day_fable", shortLabel: "7d Fable" },
+      { id: "seven_day_fable", shortLabel: "7d Fable", remainingPercent: 40, tone: "healthy" },
     ]);
   });
 

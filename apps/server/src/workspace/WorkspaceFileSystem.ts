@@ -49,8 +49,6 @@ const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
 const FILE_READ_LANES = 2;
 const FILE_READ_TIMEOUT = "10 seconds";
 
-export { Realpath };
-
 export class WorkspaceFileSystemOperationError extends Schema.TaggedError<WorkspaceFileSystemOperationError>()(
   "WorkspaceFileSystemOperationError",
   {
