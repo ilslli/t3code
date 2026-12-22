@@ -12,10 +12,7 @@ import {
 } from "./chat/runtimeModeConfig";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import {
-  resolveNewThreadModelSelection,
-  resolveProviderModelUsageWindows,
-} from "@t3tools/shared/usageLimits";
+import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
@@ -427,6 +424,7 @@ import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEn
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
 import { ComposerUsageBar } from "./chat/ComposerUsageBar";
+import { useComposerQuotaWindows } from "./chat/useComposerQuotaWindows";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { hasAvailableCompactionProvider } from "./chat/compaction.logic";
@@ -1931,21 +1929,11 @@ export default function ChatView(props: ChatViewProps) {
   });
   const activeAverageCacheHitRate = activeSessionMetrics.averageCacheHitRate;
   const activeUsageLimitSources = serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES;
-  const quotaNowMs = useNowAfterDeadlines(
-    [
-      ...providerStatuses.flatMap((status) => status.usageLimits?.windows ?? []),
-      ...activeUsageLimitSources.flatMap((source) => [
-        ...source.accounts.flatMap((account) => account.usageLimits.windows),
-        ...(source.quotaAccounts ?? []).flatMap((account) => account.windows),
-      ]),
-    ].map((window) => Date.parse(window.resetsAt ?? "")),
-  );
-  const activeQuotaWindows = resolveProviderModelUsageWindows({
+  const activeQuotaWindows = useComposerQuotaWindows({
     providerInstanceId: usageProviderInstanceId,
     model: activeUsageModel,
     providers: providerStatuses,
     sources: activeUsageLimitSources,
-    now: quotaNowMs,
   });
   const pendingBackgroundTasks = deriveThreadPendingBackgroundTasks(
     serverProjection,
