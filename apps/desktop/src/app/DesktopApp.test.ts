@@ -145,7 +145,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           relaunch: () => Effect.void,
         }),
         Effect.provideService(DesktopClerk.DesktopClerk, {
-          configure: Effect.void,
+          configure: () => Effect.void,
         } as DesktopClerk.DesktopClerk["Service"]),
         Effect.provideService(ElectronSafeStorage.ElectronSafeStorage, {
           selectedStorageBackend: Effect.succeedNone,
@@ -239,7 +239,9 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           Layer.mock(DesktopSshEnvironment.DesktopSshEnvironment, {}),
           Layer.mock(DesktopSshPasswordPrompts.DesktopSshPasswordPrompts, {}),
           Layer.mock(DesktopTelemetryPublisher.DesktopTelemetryPublisher, {}),
-          Layer.mock(DesktopUnsavedChanges.DesktopUnsavedChanges, {}),
+          Layer.mock(DesktopUnsavedChanges.DesktopUnsavedChanges, {
+            concealPendingQuitWindow: () => {},
+          }),
           Layer.mock(DesktopWebLinks.DesktopWebLinks, {}),
           Layer.mock(DesktopWslEnvironment.DesktopWslEnvironment, {}),
           Layer.mock(ElectronMenu.ElectronMenu, {}),

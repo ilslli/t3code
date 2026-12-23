@@ -4,14 +4,22 @@ import type {
   ContextWindowSnapshot,
   ProviderThreadSessionMetrics,
 } from "@t3tools/client-runtime/state/context-window";
-import type { ServerProviderUsageWindow } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+  type ServerProviderUsageWindow,
+  type UsageLimitSourceSnapshots,
+  UsageLimitSourceId,
+} from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { TooltipProvider } from "../ui/tooltip";
 import { ComposerSurface, composerMainSurfaceClassName } from "./ComposerSurface";
 import { ComposerUsageBar } from "./ComposerUsageBar";
+import { useComposerQuotaWindows } from "./useComposerQuotaWindows";
 
 function contextSnapshot(overrides: Partial<ContextWindowSnapshot> = {}): ContextWindowSnapshot {
   return {
@@ -564,5 +572,82 @@ describe("ComposerUsageBar", () => {
     )!;
     await userEvent.hover(quotaTrigger);
     await expect.element(page.getByText("Gemini · 5 hours")).toBeVisible();
+  });
+});
+
+describe("useComposerQuotaWindows", () => {
+  const checkedAt = "2026-09-03T11:55:00.000Z";
+  const instanceId = ProviderInstanceId.make("codex-hub");
+  const codex = ProviderDriverKind.make("codex");
+  // Its own limits are unreadable, so the composer shows the hub's pooled accounts.
+  const hubRouted: ServerProvider = {
+    instanceId,
+    driver: codex,
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated", type: "customEndpoint", endpoint: "http://127.0.0.1:8317" },
+    checkedAt,
+    models: [],
+    slashCommands: [],
+    skills: [],
+    usageLimits: { checkedAt, windows: [], unavailable: { reason: "unsupported" } },
+  };
+  const account = (id: string, usedPercent: number, resetsAt: string) => ({
+    id,
+    driver: codex,
+    models: ["gpt-5.4"],
+    usageLimits: {
+      checkedAt,
+      windows: [
+        {
+          id: "primary",
+          kind: "session" as const,
+          label: "Session",
+          usedPercent,
+          windowDurationMins: 300,
+          resetsAt,
+        },
+      ],
+    },
+  });
+  const sources: UsageLimitSourceSnapshots = [
+    {
+      id: UsageLimitSourceId.make("hub"),
+      kind: "cliproxy",
+      label: "Hub",
+      origin: "http://127.0.0.1:8317",
+      checkedAt,
+      accounts: [
+        account("a.json", 40, "2026-09-03T13:00:00.000Z"),
+        account("b.json", 20, "2026-09-03T15:00:00.000Z"),
+      ],
+    },
+  ];
+
+  function QuotaProbe() {
+    const windows = useComposerQuotaWindows({
+      providerInstanceId: instanceId,
+      model: "gpt-5.4",
+      providers: [hubRouted],
+      sources,
+    });
+    return <output>{windows.map((window) => window.resetsAt ?? "none").join(",")}</output>;
+  }
+
+  it("moves a pooled ring to its next reset once a reported reset passes, without new data", async () => {
+    // The first render reads the clock and arms the reset deadlines.
+    using _timers = fakeTimers({ now: Date.parse("2026-09-03T12:00:00.000Z") });
+    // A bare hook probe; nothing here navigates.
+    await using _screen = await render(<QuotaProbe />, { router: false });
+    const resetsAt = page.getByRole("status");
+    await expect.element(resetsAt).toHaveTextContent("2026-09-03T13:00:00.000Z");
+
+    await act(() => vi.advanceTimersByTime(60 * 60_000 - 1));
+    await expect.element(resetsAt).toHaveTextContent("2026-09-03T13:00:00.000Z");
+
+    await act(() => vi.advanceTimersByTime(1));
+    await expect.element(resetsAt).toHaveTextContent("2026-09-03T15:00:00.000Z");
   });
 });

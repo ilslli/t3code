@@ -17,7 +17,7 @@ import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { isInGitFolder } from "./gitFolder.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
-import { realpathWithFallback } from "./realpathWithFallback.ts";
+import { Realpath } from "./realpathWithFallback.ts";
 import { withExistingBom } from "./utf8Bom.ts";
 
 // Writing here changes kernel settings or a device, not a stored file.
@@ -116,11 +116,12 @@ export const makeWriteHostFile = Effect.gen(function* () {
           new FilesystemWriteFileError({ path: input.path, failure: failureOf(cause), cause }),
       });
 
+    const resolveRealpath = yield* Realpath;
     const hostPath = yield* toHostDrivePath(input.path);
     if (!path.isAbsolute(hostPath) || (yield* isProtectedHostPath(hostPath))) {
       return yield* refused;
     }
-    const realPath = yield* attempt(() => realpathWithFallback(hostPath));
+    const realPath = yield* attempt(() => resolveRealpath(hostPath));
     if (yield* isProtectedHostPath(realPath)) return yield* refused;
     const outcome = yield* writeLane.withPermit(attempt(() => overwrite(realPath, input.contents)));
     if (outcome === "not_a_file") {

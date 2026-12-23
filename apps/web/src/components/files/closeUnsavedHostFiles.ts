@@ -2,7 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
 import { requestUnsavedChangesDialog } from "~/confirmDialog";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import type { RightPanelSurface } from "~/rightPanelStore";
 
 import { discardFileSession, saveFileSession, unsavedHostFileSurfaces } from "./fileSaveSessions";
@@ -26,10 +26,12 @@ export function closeWithUnsavedHostFiles(
     readonly workspaceRoot: string | undefined;
     readonly surfaces: readonly RightPanelSurface[];
     readonly view: Window;
+    /** Passed in so that the question opens before anything else can be edited. */
+    readonly resolve: MessageResolver;
   },
   close: (surfaces: readonly RightPanelSurface[]) => void,
 ): void {
-  const { environmentId, workspaceRoot, surfaces, view } = input;
+  const { environmentId, workspaceRoot, surfaces, view, resolve } = input;
   const files = unsavedHostFileSurfaces(environmentId, workspaceRoot, surfaces);
   if (files.length === 0) {
     close(surfaces);
@@ -40,7 +42,7 @@ export function closeWithUnsavedHostFiles(
   void (async () => {
     const answer = await requestUnsavedChangesDialog(
       // Two tabs can show one file by different paths.
-      unsavedFilesQuestion([...new Set(files.map(({ target }) => target.relativePath))]),
+      unsavedFilesQuestion([...new Set(files.map(({ target }) => target.relativePath))], resolve),
       view,
     ).finally(() => askingWindows.delete(view));
     if (answer === "cancel") return;
@@ -57,13 +59,13 @@ export function closeWithUnsavedHostFiles(
   })();
 }
 
-function unsavedFilesQuestion(paths: readonly string[]): string {
+function unsavedFilesQuestion(paths: readonly string[], resolve: MessageResolver): string {
   const [path] = paths;
   return [
     paths.length === 1
-      ? m(msg("Save changes to this file before closing it?"))
-      : m(msg`Save changes to ${{ count: paths.length }} files before closing them?`),
+      ? resolve(msg("Save changes to this file before closing it?"))
+      : resolve(msg`Save changes to ${{ count: paths.length }} files before closing them?`),
     paths.length === 1 ? path : paths.join("\n"),
-    m(msg("Discarded changes cannot be recovered.")),
+    resolve(msg("Discarded changes cannot be recovered.")),
   ].join("\n");
 }

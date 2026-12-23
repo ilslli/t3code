@@ -39,7 +39,7 @@ import { toHostDrivePath } from "./hostDrivePath.ts";
 import { makeIsProtectedHostPath, makeWriteHostFile } from "./hostFileWrite.ts";
 import { listHostRoots } from "./hostRoots.ts";
 import { linkedWorkspacePath } from "./linkedWorkspacePath.ts";
-import { realpathWithFallback } from "./realpathWithFallback.ts";
+import { Realpath } from "./realpathWithFallback.ts";
 import { withExistingBom } from "./utf8Bom.ts";
 
 const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
@@ -270,6 +270,7 @@ export const make = Effect.gen(function* () {
   const resolveReadTarget = Effect.fn("WorkspaceFileSystem.resolveReadTarget")(function* (
     input: ProjectReadFileInput,
   ) {
+    const resolveRealpath = yield* Realpath;
     const requestedPath = input.relativePath;
     const hostPath =
       requestedPath.startsWith("~/") || requestedPath.startsWith("~\\")
@@ -290,7 +291,7 @@ export const make = Effect.gen(function* () {
       // Others keep POSIX `link/..` semantics, which resolving first would change.
       const absolutePath = isNetworkPath(hostPath) ? path.resolve(hostPath) : hostPath;
       const realTargetPath = yield* Effect.tryPromise({
-        try: () => realpathWithFallback(absolutePath),
+        try: () => resolveRealpath(absolutePath),
         catch: (cause) =>
           new WorkspaceFileSystemOperationError({
             workspaceRoot: input.cwd,
@@ -315,7 +316,11 @@ export const make = Effect.gen(function* () {
         realTargetPath === null || readOnly
           ? null
           : yield* Effect.promise(() =>
-              linkedWorkspacePath(path, { cwd: input.cwd, hostPath, realPath: realTargetPath }),
+              linkedWorkspacePath(path, resolveRealpath, {
+                cwd: input.cwd,
+                hostPath,
+                realPath: realTargetPath,
+              }),
             );
       return { relativePath: requestedPath, realTargetPath, readOnly, workspacePath };
     }
@@ -326,7 +331,7 @@ export const make = Effect.gen(function* () {
     });
 
     const realWorkspaceRoot = yield* Effect.tryPromise({
-      try: () => realpathWithFallback(path.resolve(input.cwd)),
+      try: () => resolveRealpath(path.resolve(input.cwd)),
       catch: (cause) =>
         new WorkspaceFileSystemOperationError({
           workspaceRoot: input.cwd,
@@ -359,7 +364,7 @@ export const make = Effect.gen(function* () {
           try {
             return {
               realTargetPath: path.join(
-                await realpathWithFallback(candidate),
+                await resolveRealpath(candidate),
                 path.relative(candidate, target.absolutePath),
               ),
               exists: candidate === target.absolutePath,

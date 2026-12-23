@@ -17,6 +17,8 @@ import * as DesktopState from "./DesktopState.ts";
 export class DesktopUnsavedChanges extends Context.Service<
   DesktopUnsavedChanges,
   {
+    /** Keep keyboard focus until the held quit shortcut is released. */
+    readonly concealPendingQuitWindow: (window: Electron.BrowserWindow) => void;
     /** The main window's page says whether it holds unsaved edits. */
     readonly report: (unsaved: boolean) => Effect.Effect<void>;
     /**
@@ -52,6 +54,16 @@ export const make = Effect.gen(function* () {
   const { quitting } = yield* DesktopState.DesktopState;
   const context = yield* Effect.context<never>();
   let pageHasUnsavedEdits = false;
+  const concealed = new Map<Electron.BrowserWindow, { opacity: number; fullScreen: boolean }>();
+
+  const concealPendingQuitWindow = (window: Electron.BrowserWindow) => {
+    if (window.isDestroyed() || concealed.has(window)) return;
+    const fullScreen = window.isFullScreen();
+    concealed.set(window, { opacity: window.getOpacity(), fullScreen });
+    if (fullScreen) window.setFullScreen(false);
+    // Linux lacks Electron window opacity; release-gated quits remain visible there.
+    window.setOpacity(0);
+  };
 
   // A box owned by the app window took no mouse input on Windows.
   const ownerFor = (window: Electron.BrowserWindow) => (platform === "win32" ? undefined : window);
@@ -70,6 +82,24 @@ export const make = Effect.gen(function* () {
     Effect.catchCause((cause) =>
       Effect.logWarning("could not ask about unsaved changes", cause).pipe(Effect.as(true)),
     ),
+    Effect.tap((leaves) => {
+      if (leaves) return Effect.void;
+      return Effect.forEach(
+        concealed,
+        ([window, previous]) =>
+          Effect.sync(() => {
+            concealed.delete(window);
+            if (window.isDestroyed()) return;
+            window.setOpacity(previous.opacity);
+            if (previous.fullScreen) window.setFullScreen(true);
+          }).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("could not restore window after cancelled quit", cause),
+            ),
+          ),
+        { discard: true },
+      );
+    }),
     Effect.withSpan("desktop.unsavedChanges.confirmQuit"),
   );
 
@@ -84,6 +114,7 @@ export const make = Effect.gen(function* () {
   });
 
   return DesktopUnsavedChanges.of({
+    concealPendingQuitWindow,
     report: Effect.fn("desktop.unsavedChanges.report")(function* (unsaved) {
       yield* Effect.sync(() => {
         pageHasUnsavedEdits = unsaved;

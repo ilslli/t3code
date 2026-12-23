@@ -5,11 +5,11 @@ import type {
 import type { ServerProviderUsageWindow } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { formatCount, formatTokens } from "@t3tools/shared/usageFormat";
-import { remainingPercent } from "@t3tools/shared/usageLimits";
+import { remainingPercent, windowLimitsModel } from "@t3tools/shared/usageLimits";
 import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-react";
 
-import { getActiveLocale, m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 
@@ -172,7 +172,7 @@ function formatWholeSecondsDuration(totalSeconds: number, resolve: MessageResolv
     : resolve(msg`${{ hours }}h`);
 }
 
-export function formatElapsedDuration(ms: number, resolve: MessageResolver = m): string {
+export function formatElapsedDuration(ms: number, resolve: MessageResolver): string {
   const safeMs = Number.isFinite(ms) ? Math.max(0, ms) : 0;
   if (safeMs < 10_000) {
     const seconds = (Math.max(100, safeMs) / 1_000).toFixed(1).replace(/\.0$/, "");
@@ -184,7 +184,7 @@ export function formatElapsedDuration(ms: number, resolve: MessageResolver = m):
 export function formatCacheCountdown(
   expiresAt: string,
   nowMs: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | null {
   const expiresAtMs = Date.parse(expiresAt);
   if (!Number.isFinite(expiresAtMs)) return null;
@@ -195,7 +195,7 @@ export function formatCacheCountdown(
   return formatWholeSecondsDuration(Math.ceil(remainingMs / 1_000), resolve);
 }
 
-export function formatOutputSpeed(tokensPerSecond: number, resolve: MessageResolver = m): string {
+export function formatOutputSpeed(tokensPerSecond: number, resolve: MessageResolver): string {
   const formatted =
     tokensPerSecond >= 100
       ? `${Math.round(tokensPerSecond)}`
@@ -253,12 +253,11 @@ export function deriveComposerContextTooltipView(input: {
   readonly averageCacheHitRate: number | null;
   readonly sessionMetrics?: ProviderThreadSessionMetrics | null | undefined;
   readonly nowMs: number;
-  readonly resolve?: MessageResolver | undefined;
-  readonly locale?: string | undefined;
+  readonly resolve: MessageResolver;
+  readonly locale: string;
   readonly formattingLocale?: string | undefined;
 }): ComposerContextTooltipView {
-  const resolve = input.resolve ?? m;
-  const locale = input.locale ?? getActiveLocale();
+  const { resolve, locale } = input;
   const intlLocale = intlLocaleOf(locale);
   const formattingLocale = input.formattingLocale ?? locale;
   const { contextWindow, sessionMetrics } = input;
@@ -528,7 +527,7 @@ export function deriveComposerQuotaTone(remaining: number): ComposerQuotaTone {
 
 export function formatShortQuotaWindowLabel(
   window: Pick<ServerProviderUsageWindow, "id" | "kind" | "label" | "windowDurationMins">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   const formatDays = (days: number) =>
     resolve(msg({ context: "compact day count, e.g. 7d quota window" })`${{ days }}d`);
@@ -558,7 +557,7 @@ export function formatShortQuotaWindowLabel(
 
 export function deriveComposerQuotaRingItems(
   windows: ReadonlyArray<ServerProviderUsageWindow>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ReadonlyArray<ComposerQuotaRingItem> {
   const baseLabels = windows.map((window) => formatShortQuotaWindowLabel(window, resolve));
   const labelCounts = new Map<string, number>();
@@ -574,7 +573,13 @@ export function deriveComposerQuotaRingItems(
     const baseLabel = baseLabels[index]!;
     let shortLabel = baseLabel;
     if ((labelCounts.get(baseLabel) ?? 0) > 1) {
-      const suffix = window.label.split("·").at(1)?.trim();
+      // Only a model-scoped window spares an unknown model. Newer servers label it by
+      // model name alone ("Fable"), older ones as "Weekly · Fable".
+      const modelScoped = !windowLimitsModel(window, null);
+      const suffix = window.label
+        .split("·")
+        .at(modelScoped ? -1 : 1)
+        ?.trim();
       if (suffix) {
         shortLabel = `${baseLabel} ${suffix}`;
       }
@@ -598,9 +603,9 @@ export function deriveComposerQuotaTooltipView(input: {
   readonly window: ServerProviderUsageWindow;
   readonly nowMs: number;
   readonly timestampFormat: TimestampFormat;
-  readonly resolve?: MessageResolver | undefined;
+  readonly resolve: MessageResolver;
 }): ComposerQuotaTooltipView {
-  const resolve = input.resolve ?? m;
+  const { resolve } = input;
   const remaining = remainingPercent(input.window);
   const rawRemaining = deriveRawQuotaRemaining(input.window);
   const remainingLabel = resolve(msg`${{ remaining }}% left`);

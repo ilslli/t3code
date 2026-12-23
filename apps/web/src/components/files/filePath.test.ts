@@ -31,10 +31,14 @@ describe("joinHostPath", () => {
   it.each([
     ["/", "etc/hosts", "/etc/hosts"],
     ["C:\\", "Users/me/a.txt", "C:\\Users\\me\\a.txt"],
-    ["C:/", "Users", "C:/Users"],
     ["C:\\Users", "me", "C:\\Users\\me"],
   ])("joins %s and %s", (folder, relativePath, expected) => {
     expect(joinHostPath(folder, relativePath)).toBe(expected);
+  });
+
+  it("joins a slash-spelled Windows drive root with one separator", () => {
+    expect(joinHostPath("C:/", "src/index.ts")).toBe("C:\\src\\index.ts");
+    expect(joinHostPath("/home/a\\b", "c.ts")).toBe("/home/a\\b/c.ts");
   });
 });
 
