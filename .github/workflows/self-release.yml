@@ -20,8 +20,15 @@ permissions:
   contents: read
 
 jobs:
+  # Every later job needs prepare, so a failed check stops the build and the release.
+  checks:
+    name: Checks
+    if: github.repository != 'pingdotgg/t3code'
+    uses: ./.github/workflows/self-check.yml
+
   prepare:
     name: Prepare & Build JS Bundle
+    needs: [checks]
     if: github.repository != 'pingdotgg/t3code'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
