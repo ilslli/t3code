@@ -523,7 +523,18 @@ export const OrchestratorMcpThreadReadInput = Schema.Struct({
 });
 export type OrchestratorMcpThreadReadInput = typeof OrchestratorMcpThreadReadInput.Type;
 
+export const OrchestratorMcpContextUsage = Schema.Struct({
+  usedTokens: NonNegativeInt,
+  maxTokens: Schema.NullOr(PositiveInt),
+  autoCompactThreshold: Schema.NullOr(PositiveInt),
+  updatedAt: Schema.String,
+});
+export type OrchestratorMcpContextUsage = typeof OrchestratorMcpContextUsage.Type;
+
 export const OrchestratorMcpThreadDetail = Schema.Struct({
+  contextUsage: Schema.NullOr(OrchestratorMcpContextUsage).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   threadId: ThreadId,
   projectId: ProjectId,
   title: Schema.String,

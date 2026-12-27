@@ -5981,7 +5981,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 filter?.latestProviderTurnUsageOnly === true
                   ? sql`AND json_extract(payload_json, '$.tokenUsage') IS NOT NULL
             ORDER BY julianday(json_extract(payload_json, '$.tokenUsage.updatedAt')) DESC,
-              provider_thread_id ASC, ordinal ASC
+              provider_thread_id DESC, ordinal DESC
             LIMIT 1`
                   : filter?.latestProviderTurnOnly === true
                     ? sql`ORDER BY ordinal DESC LIMIT 1`

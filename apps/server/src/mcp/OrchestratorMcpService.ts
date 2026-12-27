@@ -127,6 +127,7 @@ import {
 } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
+import { deriveThreadContextUsage } from "./ThreadContextUsage.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -1188,12 +1189,14 @@ function threadDetail(
   shell: OrchestrationV2ThreadShell,
   nowMs: number,
   firstPage: boolean,
+  contextUsage: OrchestratorMcpThreadDetail["contextUsage"],
 ): OrchestratorMcpThreadDetail {
   const pendingQuestionRequestIds = liveQuestionRequestIds(projection);
   const backgroundWork = threadBackgroundWork(shell);
   const pendingBackgroundTasks = backgroundWork.pendingBackgroundTasks ?? [];
   return {
     threadId: projection.thread.id,
+    contextUsage,
     projectId: projection.thread.projectId,
     title: projection.thread.title,
     link: threadLinkFor(scope, projection.thread.id, projection.thread.title),
@@ -1663,6 +1666,43 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
+
+  const readThreadContextUsage = Effect.fn("OrchestratorMcpService.readThreadContextUsage")(
+    function* (threadId: ThreadId, knownThread?: OrchestrationV2ThreadProjection["thread"]) {
+      const history = yield* loadThreadRecords(threadId, ["runs", "turnItems"], {
+        runStatuses: ["rolled_back"],
+        turnItemTypes: ["compaction"],
+      });
+      const thread = knownThread ?? history.thread;
+      const activeId = thread.activeProviderThreadId;
+      const rewound = history.runs.some((run) => run.status === "rolled_back");
+      const forked = thread.forkedFrom?.type === "run";
+      const records = yield* loadThreadRecords(
+        threadId,
+        [
+          "providerThreads",
+          "providerTurns",
+          ...(rewound ? (["attempts"] as const) : []),
+          ...(forked ? (["contextTransfers"] as const) : []),
+        ],
+        {
+          providerThreadIds: activeId === null ? [] : [activeId],
+          ...(activeId === null ? {} : { providerTurnThreadIds: [activeId] }),
+          ...(rewound ? {} : { latestProviderTurnUsageOnly: true }),
+        },
+      );
+      return deriveThreadContextUsage({
+        thread,
+        runs: history.runs,
+        turnItems: history.turnItems,
+        providerThreads: records.providerThreads,
+        providerTurns: records.providerTurns,
+        attempts: rewound ? records.attempts : [],
+        contextTransfers: forked ? records.contextTransfers : [],
+      });
+    },
+    Effect.orElseSucceed(() => null),
+  );
 
   // Runs on every MCP call, and long threads hold thousands of records; callers need only active runs.
   const loadCallerRecords = <K extends "runs">(threadId: ThreadId, fields: ReadonlyArray<K>) =>
@@ -4158,6 +4198,7 @@ const make = Effect.gen(function* () {
         shell,
         yield* Clock.currentTimeMillis,
         firstPage,
+        yield* readThreadContextUsage(shell.id, target.thread),
       );
       const effectiveRunLimit = input.runLimit ?? (firstPage ? DEFAULT_THREAD_RUN_LIMIT : 0);
       const recentRuns =
