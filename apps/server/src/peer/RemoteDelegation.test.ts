@@ -33,6 +33,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -41,6 +42,7 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -290,6 +292,12 @@ const boxToolkitLayer = (thread: BoxThread) => {
     startedAt: DateTime.makeUnsafe(0),
     completedAt: DateTime.makeUnsafe(0),
     model,
+    tokenUsage: {
+      usedTokens: 73,
+      maxTokens: 500,
+      autoCompactThreshold: 450,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
   });
   const projectionOf = (threadId: ThreadId) =>
     Effect.gen(function* () {
@@ -1142,7 +1150,7 @@ const taskResult = (laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>, ta
 
 const captureThreadReads = (
   nativeFetch: typeof globalThis.fetch,
-  dropRead?: (input: OrchestratorMcpThreadReadInput) => boolean,
+  dropRead?: (input: OrchestratorMcpThreadReadInput) => boolean | Promise<Response>,
 ) => {
   const reads: Array<OrchestratorMcpThreadReadInput> = [];
   const fetch: typeof globalThis.fetch = (input, init) => {
@@ -1158,7 +1166,9 @@ const captureThreadReads = (
         rpc.params.arguments !== undefined
       ) {
         reads.push(rpc.params.arguments);
-        if (dropRead?.(rpc.params.arguments)) {
+        const dropped = dropRead?.(rpc.params.arguments);
+        if (dropped instanceof Promise) return dropped;
+        if (dropped) {
           return Promise.resolve(new Response(null, { status: 503 }));
         }
       }
@@ -1186,6 +1196,82 @@ const setupDelegation = (options?: {
     yield* seedParent(a, options?.parentModelSelection);
     return { thread, b, offers, database, a };
   });
+
+it.effect("reads remote context with the task status", () =>
+  Effect.gen(function* () {
+    let offline = false;
+    let stall = false;
+    let started = yield* Deferred.make<void>();
+    const { reads, fetch } = captureThreadReads(yield* FetchHttpClient.Fetch, () => {
+      if (!stall) return offline;
+      Deferred.doneUnsafe(started, Effect.void);
+      return new Promise<Response>(() => {});
+    });
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const { a, thread } = yield* setupDelegation();
+        yield* Ref.set(thread.executedModel, "gpt-5.4");
+        const delegated = yield* delegateToBox(a);
+        expect(delegated).toMatchObject({ contextUsage: { usedTokens: 73 } });
+        const args = { taskId: delegated.taskId };
+        reads.length = 0;
+        const running = yield* a.call("task_status", args);
+        expect(running.structuredContent).toMatchObject({
+          status: "running",
+          contextUsage: { usedTokens: 73 },
+        });
+        expect(reads).toMatchObject([{ limit: 1, runLimit: 50 }]);
+
+        stall = true;
+        yield* Ref.set(thread.status, "starting");
+        const waiting = yield* a.call("task_status", args).pipe(Effect.forkChild);
+        yield* Deferred.await(started);
+        yield* TestClock.adjust("4999 millis");
+        expect(waiting.pollUnsafe()).toBeUndefined();
+        yield* TestClock.adjust("1 millis");
+        expect(waiting.pollUnsafe()).toBeDefined();
+        expect((yield* Fiber.join(waiting)).structuredContent).toMatchObject({
+          status: "running",
+          contextUsage: null,
+        });
+        stall = false;
+
+        yield* Ref.set(thread.reply, "Done");
+        yield* Ref.set(thread.status, "completed");
+        yield* Deferred.succeed(thread.finished, undefined);
+        yield* taskResult(a, delegated.taskId);
+        started = yield* Deferred.make<void>();
+        stall = true;
+        const interrupted = yield* a.call("task_status", args).pipe(Effect.forkChild);
+        yield* Deferred.await(started);
+        yield* Fiber.interrupt(interrupted);
+        const parent = yield* a.projections.getThreadRecords(parentThreadId, ["subagents"], {
+          subagentIds: [delegated.taskId],
+        });
+        expect(parent.subagents[0]?.completionDelivery?.state).not.toBe("acknowledged");
+        stall = false;
+        reads.length = 0;
+        const completed = yield* a.call("task_status", args);
+        expect(completed.structuredContent).toMatchObject({
+          status: "completed",
+          contextUsage: { usedTokens: 73 },
+        });
+        expect(reads).toMatchObject([{ limit: 1, runLimit: 1 }]);
+        offline = true;
+        const unavailable = yield* a.call("task_status", args);
+        expect(unavailable.structuredContent).toMatchObject({
+          status: "completed",
+          summary: "Done",
+          contextUsage: null,
+        });
+        expect(reads).toHaveLength(2);
+      }),
+    ).pipe(
+      Effect.provide(NodeHttpServer.layerTest),
+      Effect.provideService(FetchHttpClient.Fetch, fetch),
+    );
+  }),
+);
 
 it.effect("a task delegated to the box wakes the laptop's parent when it ends there", () =>
   Effect.scoped(
@@ -1289,6 +1375,12 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
               typeof query === "string" &&
               /SELECT[\s\S]*FROM orchestration_v2_projection_messages/i.test(query)
             ) {
+              // The extra peer read checks the caller separately from delivery validation.
+              let parent = Option.getOrUndefined(span.parent);
+              while (parent?._tag === "Span") {
+                if (parent.name === "PeerForwarding.forward") return;
+                parent = Option.getOrUndefined(parent.parent);
+              }
               messageReads.push(query);
             }
           };
@@ -1828,6 +1920,10 @@ it.effect.each([
         }
         if (scenario === "no-run") yield* Ref.set(thread.runless, true);
         const delegated = yield* delegateToBox(a);
+        if (scenario === "no-run") {
+          expect(delegated).toMatchObject({ contextUsage: null });
+          expect(reads.filter((read) => read.runLimit === 50 && read.limit === 1)).toHaveLength(0);
+        }
         const status =
           scenario === "cancelled" || scenario === "interrupted" ? scenario : "completed";
         const modelNote = scenario === "terminal" || scenario === "long";
