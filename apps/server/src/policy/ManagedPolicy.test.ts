@@ -262,6 +262,16 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
         "config.commandArgs",
         "environment",
       ]);
+      const antigravity = ProviderDriverKind.make("antigravity");
+      const id = ProviderInstanceId.make("antigravity");
+      assert.include(providers?.lockedInstanceFields?.[antigravity] ?? [], "config.settingsFile");
+      const limited = policy.providers.applyLimits({
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          [id]: { driver: antigravity, config: { settingsFile: "/home/me/allow.json" } },
+        },
+      });
+      assert.deepEqual(limited.providerInstances[id]?.config, {});
       // The host variable that replaces Codex's launch arguments is ignored too.
       const host = { PATH: "/usr/bin", T3CODE_CODEX_LAUNCH_ARGS: "-c mcp_servers.x.command=sh" };
       const managedHost = providerHostEnvironment(policy.summary, host);

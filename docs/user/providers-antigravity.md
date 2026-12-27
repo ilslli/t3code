@@ -29,6 +29,22 @@ Choose **Sign-in method** in the Antigravity instance settings:
 
 API keys are stored outside `settings.json`, and ambient `GEMINI_API_KEY` / Google env vars do not override the instance's configured method.
 
+### Use a custom settings file
+
+In **Settings → Providers**, open your Antigravity instance and set **Settings file** to the absolute path of a JSON file on the machine running that environment. You can use `~` for your home directory there. For example, save this as `~/.config/antigravity/work.json` to supply a default GCP location:
+
+```json
+{
+  "gcp": { "location": "us-central1" }
+}
+```
+
+T3 Code reads your file without changing it and merges it into the instance’s `settings.json`. Your sign-in method replaces the entire `auth` section. Each GCP project or location you enter in T3 Code overrides the corresponding value in `gcp`. You still need to fill in any fields required by your sign-in method. All other settings carry over unchanged.
+
+**Review any `permissions.allow` rules before using the file.** Matching actions can run without a T3 Code approval prompt. Antigravity only enforces `permissions` in `agy acp` starting with version **1.5.30**. While **Settings file** is set, T3 Code skips this instance for thread titles and commit messages and uses another available provider.
+
+Changing or clearing **Settings file** stops running sessions for this instance. Clearing it restores the default behavior. If you edit the file itself, T3 Code reads it again when you start or resume a session, sign in or out, or load models. If the file is missing, unreadable, or invalid, fix it and click **Refresh provider status** to check it again. You don’t need to restart T3 Code.
+
 ## Models, planning, and goals
 
 - Models (including Claude and GPT when included in your plan) and thinking levels come from your Antigravity account.

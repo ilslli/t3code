@@ -18351,6 +18351,8 @@
   "f3208165e06efd92": "Mover para baixo",
   "b6ad307ba765d6f4": "Editar nome e opções",
   "082c6baa31baf1c7": "Remover modelo personalizado",
+  "5e9a16362f382b9a": "Arquivo de configurações",
+  "a3d5df7e582e0114": "O T3 mescla este arquivo JSON com o settings.json do Antigravity. Use o caminho na máquina em que o ambiente é executado.",
   "6dd647ab5f06aad0": "Argumentos de inicialização",
   "1133859d617c8eea": "Caminho do CLAUDE_CONFIG_DIR",
   "edc61db5a86061b3": "Compactar automaticamente após",

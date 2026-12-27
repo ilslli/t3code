@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ProviderInstanceId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -730,6 +731,144 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
           "config/skills.json",
         );
       }),
+  );
+
+  const instanceId = ProviderInstanceId.make("antigravity-test");
+
+  it.effect(
+    "merges fresh user settings on each launch and restores the original profile when cleared",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped();
+        const source = path.join(home, "custom.json");
+        const input = {
+          profileDirectory: path.join(home, "profile"),
+          userHome: home,
+          auth: {
+            authMethod: "oauth-personal",
+            apiKey: "",
+            gcpProject: "instance",
+            gcpLocation: "",
+          },
+        } as const;
+        const profile = yield* prepareAntigravityProfile(input);
+        const output = path.join(profile.acpDirectory, "settings.json");
+        const original = yield* fs.readFileString(output);
+        const extra = {
+          permissions: { allow: ["read"], nested: [{ future: true }] },
+          modelProvider: "gemini",
+          future: { entries: [1, null] },
+        };
+        const gcp = { project: "file", location: "us", extra: 42 };
+        const contents =
+          "\uFEFF" + encodeUnknownJson({ ...extra, auth: { type: "other", token: "secret" }, gcp });
+        yield* fs.writeFileString(source, contents);
+        const prepare = prepareAntigravityProfile({
+          ...input,
+          settingsFile: { instanceId, path: "~/custom.json" },
+        }).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+        yield* prepare;
+        expect(decodeJson(yield* fs.readFileString(output))).toEqual({
+          ...extra,
+          auth: { type: "oauth-personal" },
+          gcp: { ...gcp, project: "instance" },
+        });
+        expect(Array.from(yield* fs.readFile(source))).toEqual(Array.from(encode(contents)));
+        yield* fs.writeFileString(source, '{"gcp":"changed"}');
+        yield* prepare;
+        expect(decodeJson(yield* fs.readFileString(output))).toEqual(decodeJson(original));
+        yield* prepareAntigravityProfile({
+          profileDirectory: input.profileDirectory,
+          userHome: home,
+          settingsFile: { instanceId, path: source },
+        });
+        expect(decodeJson(yield* fs.readFileString(output))).toEqual({
+          auth: { type: "oauth-personal" },
+          gcp: "changed",
+        });
+        yield* fs.writeFileString(
+          source,
+          '{"nested":{"id":9007199254740993,"limit":1e400},"gcp":33}',
+        );
+        yield* prepare;
+        const exact = yield* fs.readFileString(output);
+        expect(exact).toContain('"nested":{"id":9007199254740993,"limit":1e400}');
+        expect(exact).toContain('"gcp":{"project":"instance"}');
+        yield* fs.writeFileString(source, '{"gcp":"changed"}');
+        yield* prepareAntigravityProfile({ ...input, settingsFile: { instanceId, path: "" } });
+        expect(yield* fs.readFileString(output)).toBe(original);
+        expect(yield* fs.readFileString(source)).toBe('{"gcp":"changed"}');
+      }),
+  );
+
+  it.effect("rejects invalid settings without exposing contents or overwriting the profile", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const profileDirectory = path.join(home, "profile");
+      const profile = yield* prepareAntigravityProfile({ profileDirectory, userHome: home });
+      const output = path.join(profile.acpDirectory, "settings.json");
+      const original = '{"preserve":"private-value"}';
+      yield* fs.writeFileString(output, original);
+      const source = path.join(home, "custom.json");
+      const rejects = Effect.fnUntraced(function* (file: string, reason: RegExp, cause?: string) {
+        const error = yield* Effect.flip(
+          prepareAntigravityProfile({
+            profileDirectory,
+            userHome: home,
+            settingsFile: { instanceId, path: file },
+          }),
+        );
+        expect(error).toMatchObject({
+          _tag: "ProviderSetupError",
+          instanceId,
+          operation: "configure",
+        });
+        expect(error.message).toContain(file);
+        expect(error.message).toMatch(reason);
+        expect(error.message).not.toContain("private-value");
+        expect((error.cause as { readonly _tag?: string } | undefined)?._tag).toBe(cause);
+        expect(yield* fs.readFileString(output)).toBe(original);
+      });
+      yield* rejects("relative.json", /absolute/);
+      yield* rejects(source, /not found/, "PlatformError");
+      expect(yield* fs.exists(source)).toBe(false);
+      yield* rejects(home, /read/);
+      yield* fs.writeFileString(source, "private-value");
+      yield* rejects(source, /invalid JSON/);
+      yield* fs.writeFileString(source, '["private-value"]');
+      yield* rejects(source, /object/);
+      yield* fs.writeFileString(source, "42");
+      yield* rejects(source, /object/);
+      yield* fs.writeFile(
+        source,
+        Uint8Array.of(0x7b, 0x22, 0x61, 0x22, 0x3a, 0x22, 0xff, 0x22, 0x7d),
+      );
+      yield* rejects(source, /invalid JSON/);
+      yield* rejects(output, /same file/);
+      yield* fs.writeFileString(source, original);
+      yield* fs.remove(output);
+      yield* fs.link(source, output);
+      yield* rejects(source, /same file/);
+      yield* prepareAntigravityProfile({ profileDirectory, userHome: home });
+      expect(yield* fs.readFileString(source)).toBe(original);
+      yield* fs.writeFileString(output, original);
+      if (symlinksSupported) {
+        yield* fs.rename(output, source);
+        yield* fs.symlink(source, output);
+        yield* rejects(source, /same file/);
+        expect(yield* fs.readFileString(source)).toBe(original);
+
+        yield* prepareAntigravityProfile({ profileDirectory, userHome: home });
+        expect(yield* fs.readFileString(source)).toBe(original);
+        expect(decodeJson(yield* fs.readFileString(output))).toEqual({
+          auth: { type: "oauth-personal" },
+        });
+      }
+    }),
   );
 
   it.effect("rewrites the GCP block on every launch and never stores the API key", () =>

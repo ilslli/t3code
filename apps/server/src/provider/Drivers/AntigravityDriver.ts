@@ -73,6 +73,7 @@ import {
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
+  readAntigravitySettingsFile,
   resolveAntigravityInstanceDirectories,
   type AntigravityAuthConfig,
 } from "../antigravityAuthSupport.ts";
@@ -656,6 +657,7 @@ export const AntigravityDriver: ProviderDriver<
       );
       const profile = yield* prepareAntigravityProfile({
         profileDirectory,
+        settingsFile: { instanceId, path: settings.settingsFile },
         baseEnv: processEnvironment,
         auth,
         userHome,
@@ -1076,6 +1078,15 @@ export const AntigravityDriver: ProviderDriver<
         pathCompatible: executable.source === "path" && executable.version !== null,
         pathMaintenance,
       };
+      if (settings.settingsFile) {
+        yield* readAntigravitySettingsFile(
+          { instanceId, path: settings.settingsFile },
+          profileDirectory,
+        ).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        );
+      }
       // Every session's profile needs Node.js for its browser helper; see prepareAntigravityProfile.
       yield* resolveNodeExecutable("Antigravity sign-in", processEnvironment).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -1168,7 +1179,10 @@ export const AntigravityDriver: ProviderDriver<
           Effect.catch(() => Effect.logWarning("Could not save Antigravity permission modes.")),
         ),
       ...(rememberedMetadata ? { rememberedMetadata } : {}),
-      supportsTextGeneration: isAntigravityTextGenerationAvailable(profileDirectory).pipe(
+      supportsTextGeneration: isAntigravityTextGenerationAvailable(
+        profileDirectory,
+        settings.settingsFile,
+      ).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
         Effect.orElseSucceed(() => false),
@@ -1258,6 +1272,7 @@ export const AntigravityDriver: ProviderDriver<
       load: Effect.promise(() => import("../../textGeneration/AntigravityTextGeneration.ts")).pipe(
         Effect.flatMap(({ makeAntigravityTextGeneration }) =>
           makeAntigravityTextGeneration({
+            settingsFile: settings.settingsFile,
             profileDirectory,
             defaultModel,
             withProcess: authFlow.withProcess,

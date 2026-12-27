@@ -89,6 +89,7 @@ type PinnedConfigField = (typeof PINNED_CONFIG_FIELDS)[number];
  */
 const LAUNCH_CONFIG_FIELDS = [
   "binaryPath",
+  "settingsFile",
   "launchArgs",
   "homePath",
   "shadowHomePath",
