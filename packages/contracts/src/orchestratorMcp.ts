@@ -269,7 +269,18 @@ const OrchestratorMcpExecutedModel = Schema.NullOr(Schema.String).annotate({
     "Model the provider reported running, or null when unavailable. Can differ from the requested `model`.",
 });
 
+export const OrchestratorMcpContextUsage = Schema.Struct({
+  usedTokens: NonNegativeInt,
+  maxTokens: Schema.NullOr(PositiveInt),
+  autoCompactThreshold: Schema.NullOr(PositiveInt),
+  updatedAt: Schema.String,
+});
+export type OrchestratorMcpContextUsage = typeof OrchestratorMcpContextUsage.Type;
+
 export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
+  contextUsage: Schema.NullOr(OrchestratorMcpContextUsage).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   taskId: NodeId,
   /** Null for a task that runs in a linked environment; see `remoteChild`. */
   childThreadId: Schema.NullOr(ThreadId),
@@ -522,14 +533,6 @@ export const OrchestratorMcpThreadReadInput = Schema.Struct({
   }),
 });
 export type OrchestratorMcpThreadReadInput = typeof OrchestratorMcpThreadReadInput.Type;
-
-export const OrchestratorMcpContextUsage = Schema.Struct({
-  usedTokens: NonNegativeInt,
-  maxTokens: Schema.NullOr(PositiveInt),
-  autoCompactThreshold: Schema.NullOr(PositiveInt),
-  updatedAt: Schema.String,
-});
-export type OrchestratorMcpContextUsage = typeof OrchestratorMcpContextUsage.Type;
 
 export const OrchestratorMcpThreadDetail = Schema.Struct({
   contextUsage: Schema.NullOr(OrchestratorMcpContextUsage).pipe(

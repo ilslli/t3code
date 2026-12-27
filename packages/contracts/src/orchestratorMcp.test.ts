@@ -1,8 +1,12 @@
 import { expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
-import { OrchestratorMcpThreadReadResult } from "./orchestratorMcp.ts";
+import {
+  OrchestratorMcpDelegateTaskResult,
+  OrchestratorMcpThreadReadResult,
+} from "./orchestratorMcp.ts";
 
 const decodeThreadRead = Schema.decodeSync(OrchestratorMcpThreadReadResult);
+const decodeTaskResult = Schema.decodeSync(OrchestratorMcpDelegateTaskResult);
 
 it("decodes thread reads from peers predating context usage", () => {
   const result = decodeThreadRead({
@@ -42,4 +46,28 @@ it("decodes thread reads from peers predating context usage", () => {
     hasMore: false,
   });
   expect(result.thread.contextUsage).toBeNull();
+});
+
+it("decodes task results from peers predating context usage", () => {
+  const result = decodeTaskResult({
+    taskId: "node:old",
+    childThreadId: "thread:old",
+    childRunId: null,
+    childNodeId: "node:old",
+    status: "starting",
+    workState: "working",
+    hasPendingChildRuns: false,
+    latestTerminalRunId: null,
+    latestTerminalStatus: null,
+    latestTerminalSummary: null,
+    latestTerminalResultContextTransferId: null,
+    providerInstanceId: "codex",
+    model: null,
+    summary: null,
+    resultContextTransferId: null,
+    hasPendingQuestion: false,
+    pendingApproval: null,
+    waitTimedOut: false,
+  });
+  expect(result.contextUsage).toBeNull();
 });
