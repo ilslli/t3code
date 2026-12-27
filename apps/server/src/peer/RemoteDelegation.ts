@@ -11,6 +11,7 @@ import {
   type OrchestratorMcpDelegateTaskInput,
   type OrchestratorMcpTaskCancelResult,
   type OrchestratorMcpThreadRun,
+  type OrchestratorMcpContextUsage,
   type OrchestratorMcpThreadSendInput,
   type OrchestratorMcpThreadSendResult,
   type OrchestratorMcpThreadTimelineItem,
@@ -130,13 +131,20 @@ export class RemoteDelegation extends Context.Service<
       },
     ) => Effect.Effect<OrchestratorMcpTaskCancelResult, OrchestratorMcpFailure>;
     /**
-     * The status of the task's run there, or null when it cannot be read: an
+     * The run status and thread usage there, or null when it cannot be read: an
      * unreachable machine reads as no news rather than failing the read here.
      */
     readonly runStatus: (
       scope: ThreadScope,
       task: OrchestrationV2Subagent,
-    ) => Effect.Effect<OrchestratorMcpThreadRun["status"] | null>;
+    ) => Effect.Effect<{
+      readonly status: OrchestratorMcpThreadRun["status"] | null;
+      readonly contextUsage: OrchestratorMcpContextUsage | null;
+    } | null>;
+    readonly contextUsage: (
+      scope: ThreadScope,
+      remote: OrchestrationV2RemoteTaskChild,
+    ) => Effect.Effect<OrchestratorMcpContextUsage | null>;
     /**
      * Follows every open remote task until it ends, including after a
      * restart, and a finished one again when a Stop here owes it a stop there.
@@ -1213,19 +1221,37 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const runStatus = Effect.fn("RemoteDelegation.runStatus")(
-    function* (scope: ThreadScope, task: OrchestrationV2Subagent) {
-      const remote = task.remoteChild;
-      if (remote?.runId === undefined) return null;
-      const read = yield* forwarding.readThread(
-        followScope(scope.thread, remote),
-        remote.environmentId,
-        { threadId: remote.threadId, limit: 1, runLimit: 50 },
-      );
-      return read.recentRuns.find((run) => run.runId === remote.runId)?.status ?? null;
-    },
+  const readTaskThread = Effect.fn("RemoteDelegation.readTaskThread")(
+    (scope: ThreadScope, remote: OrchestrationV2RemoteTaskChild, runLimit: number) =>
+      forwarding.readThread(followScope(scope.thread, remote), remote.environmentId, {
+        threadId: remote.threadId,
+        limit: 1,
+        runLimit,
+      }),
+    Effect.timeout(Duration.seconds(5)),
     Effect.orElseSucceed(() => null),
   );
+
+  const runStatus = Effect.fn("RemoteDelegation.runStatus")(function* (
+    scope: ThreadScope,
+    task: OrchestrationV2Subagent,
+  ) {
+    const remote = task.remoteChild;
+    if (remote?.runId === undefined) return null;
+    const read = yield* readTaskThread(scope, remote, 50);
+    if (read === null) return null;
+    return {
+      status: read.recentRuns.find((run) => run.runId === remote.runId)?.status ?? null,
+      contextUsage: read.thread.contextUsage,
+    };
+  });
+
+  const contextUsage = Effect.fn("RemoteDelegation.contextUsage")(function* (
+    scope: ThreadScope,
+    remote: OrchestrationV2RemoteTaskChild,
+  ) {
+    return (yield* readTaskThread(scope, remote, 1))?.thread.contextUsage ?? null;
+  });
 
   const start: RemoteDelegation["Service"]["start"] = () =>
     forkParked(
@@ -1279,7 +1305,7 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.ignoreCause({ log: true })),
     );
 
-  return RemoteDelegation.of({ delegate, followUp, cancel, runStatus, start });
+  return RemoteDelegation.of({ delegate, followUp, cancel, runStatus, contextUsage, start });
 });
 
 /** A defect, logged, as a failure, so a retry covers it. */

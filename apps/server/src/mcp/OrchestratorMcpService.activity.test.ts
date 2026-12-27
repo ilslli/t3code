@@ -12,6 +12,7 @@ import {
   OrchestratorMcpThreadReadResult,
   ProjectId,
   ProviderInstanceId,
+  ProviderThreadId,
   RunAttemptId,
   RunId,
   SECRET_REQUEST_UNSAVED_NOTE,
@@ -31,6 +32,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
+import { makeProviderThread } from "../../testkit/PersistenceFixtures.ts";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -365,6 +367,45 @@ function makeShellSnapshot(
 }
 
 it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
+  it.effect("keeps the page's provider snapshot and tolerates unavailable usage", () =>
+    Effect.gen(function* () {
+      const shell = makeShell({ threadId: parentThreadId, title: "Parent" });
+      const provider = ProviderThreadId.make("provider:original");
+      const page = makeProjection(shell);
+      const target = { ...page, thread: { ...page.thread, activeProviderThreadId: provider } };
+      let unavailable = false;
+      const layer = layerService({
+        getThreadShell: () => Effect.succeed(shell),
+        getProjectThreadRecords: () => Effect.succeed(target),
+        getRunCount: () => Effect.succeed(0),
+        getTimelinePage: () =>
+          Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
+        getThreadRecords: (threadId, fields) => {
+          if (!fields.some((field) => field === "providerThreads")) return Effect.succeed(target);
+          if (unavailable)
+            return Effect.fail(new Orchestrator.OrchestratorProjectionError({ threadId }));
+          return Effect.succeed({
+            ...page,
+            thread: {
+              ...page.thread,
+              activeProviderThreadId: ProviderThreadId.make("provider:new"),
+            },
+            providerThreads: [
+              makeProviderThread(threadId, provider, now, { contextUsage: { usedTokens: 73 } }),
+            ],
+          });
+        },
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const read = service.readThread(makeScope(), { threadId: parentThreadId });
+        expect((yield* read).thread.contextUsage?.usedTokens).toBe(73);
+        unavailable = true;
+        expect((yield* read).thread).toMatchObject({ title: "Parent", contextUsage: null });
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
   it.effect(
     "readThread preserves caller access errors and matches shell status and latestRunId",
     () =>

@@ -191,6 +191,7 @@ describe("orchestrator MCP toolkit", () => {
       const threadRecordReads: Array<{
         readonly threadId: ThreadId;
         readonly fields: ReadonlyArray<string>;
+        readonly filter: ProjectionStore.ProjectionRecordFilter | undefined;
       }> = [];
       const layerThreads = Layer.effect(
         ThreadManagementService.ThreadManagementService,
@@ -198,7 +199,7 @@ describe("orchestrator MCP toolkit", () => {
           ThreadManagementService.ThreadManagementService.of({
             ...service,
             getThreadRecords: (threadId, fields, filter) =>
-              Effect.sync(() => threadRecordReads.push({ threadId, fields })).pipe(
+              Effect.sync(() => threadRecordReads.push({ threadId, fields, filter })).pipe(
                 Effect.andThen(service.getThreadRecords(threadId, fields, filter)),
               ),
           }),
@@ -443,11 +444,9 @@ describe("orchestrator MCP toolkit", () => {
         const pendingStatus = yield* decodeDelegateTaskResult(
           pendingStatusCall.structuredContent,
         ).pipe(Effect.orDie);
-        expect(
-          threadRecordReads
-            .slice(recordReadCountBefore)
-            .some(({ fields }) => fields.includes("turnItems")),
-        ).toBe(false);
+        for (const { fields, filter } of threadRecordReads.slice(recordReadCountBefore)) {
+          if (fields.includes("turnItems")) expect(filter?.turnItemTypes).toEqual(["compaction"]);
+        }
         expect(pendingStatus).toMatchObject({
           childRunId: delegated.childRunId,
           status: "completed",
