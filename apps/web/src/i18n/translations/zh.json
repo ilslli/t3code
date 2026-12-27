@@ -17048,6 +17048,8 @@
   "f3208165e06efd92": "下移",
   "b6ad307ba765d6f4": "编辑名称和选项",
   "082c6baa31baf1c7": "移除自定义模型",
+  "5e9a16362f382b9a": "设置文件",
+  "a3d5df7e582e0114": "T3 会将此 JSON 文件合并到 Antigravity 的 settings.json 中。请输入环境所在机器上的路径。",
   "6dd647ab5f06aad0": "启动参数",
   "1133859d617c8eea": "CLAUDE_CONFIG_DIR 路径",
   "edc61db5a86061b3": "自动压缩阈值",

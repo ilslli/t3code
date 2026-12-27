@@ -105,6 +105,13 @@ function fieldAcceptsString(
 // also imports. Keyed by that English; text not listed here shows as authored.
 const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Binary path", msg("Binary path")],
+  ["Settings file", msg("Settings file")],
+  [
+    "T3 merges this JSON file into Antigravity’s settings.json. Use a path on the machine running this environment.",
+    msg(
+      "T3 merges this JSON file into Antigravity’s settings.json. Use a path on the machine running this environment.",
+    ),
+  ],
   ["CODEX_HOME path", msg("CODEX_HOME path")],
   ["Shadow home path", msg("Shadow home path")],
   ["Launch arguments", msg("Launch arguments")],

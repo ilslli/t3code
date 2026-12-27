@@ -18407,6 +18407,8 @@
   "f3208165e06efd92": "Descendre",
   "b6ad307ba765d6f4": "Modifier le nom et les options",
   "082c6baa31baf1c7": "Supprimer le modèle personnalisé",
+  "5e9a16362f382b9a": "Fichier de paramètres",
+  "a3d5df7e582e0114": "T3 fusionne ce fichier JSON avec le fichier settings.json d’Antigravity. Indiquez le chemin sur la machine qui héberge l’environnement.",
   "6dd647ab5f06aad0": "Arguments de lancement",
   "1133859d617c8eea": "Chemin CLAUDE_CONFIG_DIR",
   "edc61db5a86061b3": "Compactage automatique après",

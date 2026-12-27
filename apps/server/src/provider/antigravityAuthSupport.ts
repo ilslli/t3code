@@ -1,7 +1,11 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's symlink has no type argument, and Windows needs a junction to link without elevation.
 import * as NodeFSP from "node:fs/promises";
 
-import type { AntigravityAuthMethod, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  type AntigravityAuthMethod,
+  type ProviderInstanceId,
+  ProviderSetupError,
+} from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
@@ -11,6 +15,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -18,6 +23,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as AcpErrors from "effect-acp/errors";
 
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
@@ -40,16 +46,7 @@ const maxStdoutLineBytes = 16 * 1024 * 1024;
 const authPrefixBytes = new TextEncoder().encode(ANTIGRAVITY_AUTH_STDOUT_PREFIX);
 const decodeUrl = Schema.decodeUnknownEffect(Schema.URLFromString);
 const decodeBrowserHelperUrl = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.String));
-const ProfileSettingsFile = Schema.Struct({
-  auth: Schema.Struct({ type: Schema.String }),
-  gcp: Schema.optional(
-    Schema.Struct({
-      project: Schema.optional(Schema.String),
-      location: Schema.optional(Schema.String),
-    }),
-  ),
-});
-const encodeProfileSettings = Schema.encodeSync(Schema.fromJsonString(ProfileSettingsFile));
+const encodeProfileSettings = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
 const isAcpTransportError = Schema.is(AcpErrors.AcpTransportError);
 
@@ -140,18 +137,103 @@ export function antigravityAuthConfigIssue(auth: AntigravityAuthConfig): string 
   }
 }
 
+// TypeScript does not yet type JSON.rawJSON or the reviver's source text (Node 22+).
+const RawJson = JSON as unknown as {
+  rawJSON(text: string): unknown;
+  isRawJSON(value: unknown): boolean;
+};
+
+// A double would round large integers and turn 1e400 into null, so numbers keep their own text.
+const keepNumberText = (_key: string, value: unknown, context?: { source?: string }) =>
+  typeof value === "number" && context?.source !== undefined
+    ? RawJson.rawJSON(context.source)
+    : value;
+
+function parseSettingsJson(bytes: Uint8Array): Option.Option<unknown> {
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return Option.some(JSON.parse(text, keepNumberText));
+  } catch {
+    return Option.none();
+  }
+}
+
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return Predicate.isObject(value) && !RawJson.isRawJSON(value);
+}
+
+function instanceSettingsPath(path: Path.Path, profileDirectory: string): string {
+  return path.resolve(profileDirectory, "antigravity-acp", "settings.json");
+}
+
+interface AntigravitySettingsFile {
+  readonly instanceId: ProviderInstanceId;
+  readonly path: string;
+}
+
+export const readAntigravitySettingsFile = Effect.fn("readAntigravitySettingsFile")(function* (
+  file: AntigravitySettingsFile,
+  profileDirectory: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const source = expandHomePath(file.path.trim(), yield* HostProcess.HomeDirectory);
+  // Only I/O errors are kept as the cause: a parser error can quote the file's contents.
+  const invalid = (reason: string, cause?: PlatformError.PlatformError) =>
+    new ProviderSetupError({
+      instanceId: file.instanceId,
+      operation: "configure",
+      detail: `Antigravity settings file "${file.path}": ${reason}.`,
+      ...(cause ? { cause } : {}),
+    });
+  const path = yield* Path.Path;
+  if (!path.isAbsolute(source)) return yield* invalid("expected an absolute path");
+  const target = instanceSettingsPath(path, profileDirectory);
+  const sameFile = () => invalid("same file as the instance settings.json");
+  if (source === target) return yield* sameFile();
+  const readError = (error: PlatformError.PlatformError) =>
+    invalid(error.reason._tag === "NotFound" ? "file not found" : "cannot read file", error);
+  const info = yield* fs.stat(source).pipe(Effect.mapError(readError));
+  if (info.type !== "File") return yield* invalid("cannot read a non-regular file");
+  const existing = yield* fs.stat(target).pipe(
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.undefined,
+    ),
+    Effect.mapError((error) => invalid("cannot verify the instance settings.json", error)),
+  );
+  if (
+    existing &&
+    existing.dev === info.dev &&
+    Option.isSome(info.ino) &&
+    existing.ino.valueOrUndefined === info.ino.value
+  ) {
+    return yield* sameFile();
+  }
+  const bytes = yield* fs.readFile(source).pipe(Effect.mapError(readError));
+  const parsed = parseSettingsJson(bytes);
+  if (Option.isNone(parsed)) return yield* invalid("invalid JSON");
+  if (!isJsonObject(parsed.value)) return yield* invalid("expected a JSON object");
+  return parsed.value;
+});
+
 /**
  * `auth.type` names the selected method so a native logout clears only that method's credentials
  * instead of every stored token. Never holds a credential.
  */
-function antigravityProfileSettings(auth: AntigravityAuthConfig): string {
+function antigravityProfileSettings(
+  auth: AntigravityAuthConfig,
+  settings: Record<string, unknown>,
+): string {
   const gcp = {
     ...(auth.gcpProject ? { project: auth.gcpProject } : {}),
     ...(auth.gcpLocation ? { location: auth.gcpLocation } : {}),
   };
   return `${encodeProfileSettings({
+    ...settings,
     auth: { type: auth.authMethod },
-    ...(Object.keys(gcp).length > 0 ? { gcp } : {}),
+    ...(Object.keys(gcp).length > 0
+      ? { gcp: { ...(isJsonObject(settings.gcp) ? settings.gcp : {}), ...gcp } }
+      : {}),
   })}\n`;
 }
 
@@ -161,8 +243,8 @@ export interface AntigravityAuthorizationUrl {
   readonly state: string;
 }
 
-function authSupportError(detail: string) {
-  return new AcpErrors.AcpTransportError({ detail, cause: undefined });
+function authSupportError(detail: string, cause?: unknown) {
+  return new AcpErrors.AcpTransportError({ detail, cause });
 }
 
 // The 1.5 CLI answers `authenticate` with this internal error when it has no sign-in and no display.
@@ -623,9 +705,13 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly runtimeExecutablePath?: string;
   readonly platform?: NodeJS.Platform;
   readonly auth?: AntigravityAuthConfig;
+  readonly settingsFile?: AntigravitySettingsFile;
   readonly userHome?: string;
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
+  const settings = input.settingsFile?.path.trim()
+    ? yield* readAntigravitySettingsFile(input.settingsFile, input.profileDirectory)
+    : {};
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -733,13 +819,22 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         );
     }
   }
-  yield* fs
-    .writeFileString(path.join(acpDirectory, "settings.json"), antigravityProfileSettings(auth))
-    .pipe(
-      Effect.mapError(() =>
-        authSupportError("The Antigravity profile settings could not be written."),
+  const settingsPath = instanceSettingsPath(path, geminiHome);
+  const contents = antigravityProfileSettings(auth, settings);
+  // Leave an up-to-date file alone: Windows can refuse a replace while another launch holds it.
+  const current = yield* fs.readFile(settingsPath).pipe(Effect.option);
+  if (!Option.exists(current, (bytes) => Buffer.from(contents).equals(bytes))) {
+    // This file may be a hard or symbolic link to the user's own file: replace it, never write into
+    // it. The atomic write follows symlinks, so a symlink has to go first.
+    yield* fs.readLink(settingsPath).pipe(
+      Effect.isSuccess,
+      Effect.flatMap((isLink) => (isLink ? fs.remove(settingsPath, { force: true }) : Effect.void)),
+      Effect.andThen(writeFileStringAtomically({ filePath: settingsPath, contents })),
+      Effect.mapError((error) =>
+        authSupportError("The Antigravity profile settings could not be written.", error),
       ),
     );
+  }
   const skillsSync = yield* syncAntigravityUserSkillsConfig({
     profileDirectory: geminiHome,
     userHome,

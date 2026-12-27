@@ -18095,6 +18095,8 @@
   "f3208165e06efd92": "Move down",
   "b6ad307ba765d6f4": "Edit name and options",
   "082c6baa31baf1c7": "Remove custom model",
+  "5e9a16362f382b9a": "Settings file",
+  "a3d5df7e582e0114": "T3 merges this JSON file into Antigravity’s settings.json. Use a path on the machine running this environment.",
   "6dd647ab5f06aad0": "Launch arguments",
   "1133859d617c8eea": "CLAUDE_CONFIG_DIR path",
   "edc61db5a86061b3": "Auto-compact after",

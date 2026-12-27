@@ -18212,6 +18212,8 @@
   "f3208165e06efd92": "Flytta ned",
   "b6ad307ba765d6f4": "Redigera namn och alternativ",
   "082c6baa31baf1c7": "Ta bort anpassad modell",
+  "5e9a16362f382b9a": "Inställningsfil",
+  "a3d5df7e582e0114": "T3 slår ihop den här JSON-filen med Antigravitys settings.json. Ange sökvägen på datorn där miljön körs.",
   "6dd647ab5f06aad0": "Startargument",
   "1133859d617c8eea": "Sökväg för CLAUDE_CONFIG_DIR",
   "edc61db5a86061b3": "Komprimera automatiskt efter",

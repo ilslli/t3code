@@ -221,10 +221,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const signedOut = yield* makeExecutable("runtime signed-out", { loginRequired: true });
   const controls: {
     selected: AntigravityInstallation.AntigravityExecutable;
-    failResolution: boolean;
+    resolutionError?: string;
   } = {
     selected: first,
-    failResolution: false,
   };
   if (options.usageVersion !== undefined) {
     controls.selected = { ...controls.selected, version: options.usageVersion };
@@ -267,10 +266,10 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     }),
     resolve: () =>
       Effect.gen(function* () {
-        if (controls.failResolution) {
+        if (controls.resolutionError) {
           return yield* new AntigravityInstallation.AntigravityInstallationError({
             operation: "resolve",
-            detail: "Fixture resolution failed.",
+            detail: controls.resolutionError,
           });
         }
         return controls.selected;
@@ -278,10 +277,10 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     acquire: (binaryPath, environment) =>
       Effect.gen(function* () {
         acquisitions.push({ binaryPath, path: environment?.PATH });
-        if (controls.failResolution) {
+        if (controls.resolutionError) {
           return yield* new AntigravityInstallation.AntigravityInstallationError({
             operation: "resolve",
-            detail: "Fixture resolution failed.",
+            detail: controls.resolutionError,
           });
         }
         const selected = controls.selected;
@@ -1115,7 +1114,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       const h = yield* makeHarness();
       yield* h.refresh();
       const before = yield* h.instance.snapshot.getSnapshot;
-      h.controls.failResolution = true;
+      h.controls.resolutionError = "Fixture resolution failed.";
       const error = yield* h.refresh().pipe(Effect.flip);
       expect(error.detail).toBe("Fixture resolution failed.");
       const after = yield* h.instance.snapshot.getSnapshot;
@@ -1125,6 +1124,67 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       expect(h.releases).toEqual([h.first.version]);
       yield* h.assertClosed;
     }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "rechecks the settings file without starting ACP or writing the profile",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const settingsFile = yield* fs.makeTempFileScoped({ prefix: "missing-" });
+        yield* fs.writeFileString(settingsFile, "secret-invalid-json");
+        const h = yield* makeHarness({ config: { settingsFile } });
+        const target = h.path.join(h.profileDirectory, "antigravity-acp", "settings.json");
+        h.controls.resolutionError = "Antigravity is not installed.";
+        yield* h.instance.snapshot.refresh;
+        expect(yield* h.instance.snapshot.getSnapshot).toMatchObject({
+          installed: false,
+          message: "Antigravity is not installed.",
+        });
+
+        delete h.controls.resolutionError;
+        yield* h.instance.snapshot.refresh;
+        const failed = yield* h.instance.snapshot.getSnapshot;
+        expect(failed.status).toBe("error");
+        expect(failed.installed).toBe(true);
+        expect(failed.message).toContain(settingsFile);
+        expect(failed.message).toContain("invalid JSON");
+        expect(failed.message).not.toContain("secret");
+
+        yield* fs.writeFileString(settingsFile, "{}");
+        yield* h.instance.snapshot.refresh;
+        const recovered = yield* h.instance.snapshot.getSnapshot;
+        expect(recovered.status).not.toBe("error");
+        expect(recovered.message).not.toContain(settingsFile);
+        expect(yield* fs.exists(target)).toBe(false);
+        expect(h.launches).toEqual([]);
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "blocks background generation even when the settings file contains no rules",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const settingsFile = yield* fs.makeTempFileScoped();
+        yield* fs.writeFileString(settingsFile, "{}");
+        const h = yield* makeHarness({ config: { settingsFile } });
+        yield* h.refresh();
+        const snapshot = yield* h.instance.snapshot.getSnapshot;
+        expect(snapshot.status).toBe("ready");
+        expect(snapshot.supportsTextGeneration).toBe(false);
+
+        const launches = h.launches.length;
+        const error = yield* h.instance.textGeneration
+          .generateThreadTitle({
+            cwd: h.profileDirectory,
+            message: "Name this thread",
+            modelSelection: { instanceId: h.instance.instanceId, model: "gemini-test-low" },
+          })
+          .pipe(Effect.flip);
+        expect(error.detail).toContain("settings file");
+        expect(h.launches).toHaveLength(launches);
+      }),
   );
 
   it.effect.skipIf(windowsHost)(
@@ -1552,7 +1612,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
 
       allowed = false;
       // A failed health check cannot publish limits, so it must not be what clears them.
-      h.controls.failResolution = true;
+      h.controls.resolutionError = "Fixture resolution failed.";
       // What the registry runs when the permission changes; the clock stays inside the throttle.
       yield* h.instance.snapshot.refreshUsage!({ fresh: true });
       const after = yield* usageLimitsMatching(h, (limits) => limits.needsUsageAccess === true);

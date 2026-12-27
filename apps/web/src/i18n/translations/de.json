@@ -18396,6 +18396,8 @@
   "f3208165e06efd92": "Nach unten",
   "b6ad307ba765d6f4": "Name und Optionen bearbeiten",
   "082c6baa31baf1c7": "Benutzerdefiniertes Modell entfernen",
+  "5e9a16362f382b9a": "Einstellungsdatei",
+  "a3d5df7e582e0114": "T3 führt diese JSON-Datei mit der settings.json von Antigravity zusammen. Gib den Pfad auf dem Rechner an, auf dem die Umgebung läuft.",
   "6dd647ab5f06aad0": "Startargumente",
   "1133859d617c8eea": "CLAUDE_CONFIG_DIR-Pfad",
   "edc61db5a86061b3": "Automatisch komprimieren nach",
